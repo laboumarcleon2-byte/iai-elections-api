@@ -1,0 +1,20 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets : adresse Neon, clé de session
+.env
+.env.*
+!.env.example
+
+# Base SQLite de développement
+*.db
+
+# DONNÉES RÉELLES DES ÉTUDIANTS : ne jamais les commiter
+donnees/
+rapports/
+*.xlsx
+*.xls
+*.csv

@@ -1,0 +1,47 @@
+"""Configuration de l'API, lue dans les variables d'environnement (ou le fichier .env en local)."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # Base de données Neon (PostgreSQL). Adresse « pooled » (…-pooler…) pour l'API,
+    # adresse directe pour les migrations Alembic. Toujours avec sslmode=require.
+    database_url: str = "sqlite:///./dev.db"
+    database_url_direct: str | None = None
+
+    # Clé de signature des sessions de l'administrateur CEEI (longue chaîne aléatoire, jamais commitée).
+    session_secret: str = "a-changer-en-production"
+
+    # Origines autorisées à appeler l'API depuis un navigateur (le frontend).
+    cors_origins: list[str] = ["http://localhost:3000"]
+
+    environment: str = "development"
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        """Neon fournit des adresses « postgresql:// » : on force le pilote psycopg 3."""
+        return _with_psycopg(self.database_url)
+
+    @property
+    def sqlalchemy_url_direct(self) -> str:
+        return _with_psycopg(self.database_url_direct or self.database_url)
+
+
+def _with_psycopg(url: str) -> str:
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
