@@ -1,0 +1,108 @@
+"""Routes de l'espace CEEI. Chaque route exige une session valide et la permission correspondante.
+
+Mêmes chemins, formats et codes d'erreur que le faux backend du frontend (frontend/src/app/api/mock/ceei).
+"""
+
+from collections.abc import Callable
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app import ceei
+from app.config import get_settings
+from app.db import get_db
+from app.models import AdminUser
+from app.routers.ceei_auth import csrf_guard, current_admin
+from app.schemas_ceei import (
+    ApproveIn,
+    AuditEntryOut,
+    CandidateIn,
+    DashboardOut,
+    ElectionAdminOut,
+    InvitationRowOut,
+    ReissueIn,
+    RoundResultsOut,
+    ScoresOut,
+    WithdrawIn,
+)
+
+router = APIRouter(prefix="/api/ceei", tags=["ceei"])
+
+
+def require(permission: str | None = None) -> Callable[..., AdminUser]:
+    def dependency(admin: AdminUser = Depends(current_admin)) -> AdminUser:
+        if permission and permission not in (admin.permissions or []):
+            raise HTTPException(403, detail="interdit")
+        return admin
+
+    return dependency
+
+
+def run(fn: Callable, *args):
+    try:
+        return fn(*args)
+    except ceei.ActionError as exc:
+        raise HTTPException(exc.status, detail=exc.code) from None
+
+
+OUT = {"response_model_by_alias": True}
+
+
+@router.get("/dashboard", response_model=DashboardOut, **OUT)
+def dashboard(db: Session = Depends(get_db), _: AdminUser = Depends(require())):
+    return run(ceei.dashboard, db)
+
+
+@router.get("/scores", response_model=ScoresOut, **OUT)
+def scores(db: Session = Depends(get_db), _: AdminUser = Depends(require("scores"))):
+    return run(ceei.scores, db)
+
+
+@router.get("/invitations", response_model=list[InvitationRowOut], **OUT)
+def invitations(db: Session = Depends(get_db), _: AdminUser = Depends(require("invitations"))):
+    return run(ceei.invitations, db)
+
+
+@router.post("/reissue", dependencies=[Depends(csrf_guard)])
+def reissue(body: ReissueIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("invitations"))):
+    if not body.identity_verified:
+        raise HTTPException(422, detail="identite_non_verifiee")
+    token = run(ceei.reissue, db, admin, body.student_id, body.reason)
+    # Hors production seulement : le lien est renvoyé pour tester sans service d'e-mail.
+    # En production, il sera envoyé à l'étudiant et jamais montré à l'administrateur.
+    return {"ok": True} if get_settings().is_production else {"ok": True, "demoLink": f"/vote#{token}"}
+
+
+@router.get("/audit", response_model=list[AuditEntryOut], **OUT)
+def audit(db: Session = Depends(get_db), _: AdminUser = Depends(require("journal"))):
+    return run(ceei.audit, db)
+
+
+@router.get("/election", response_model=ElectionAdminOut, **OUT)
+def election(db: Session = Depends(get_db), admin: AdminUser = Depends(require())):
+    if not {"election", "candidatures"} & set(admin.permissions or []):
+        raise HTTPException(403, detail="interdit")
+    return run(ceei.election_admin, db)
+
+
+@router.post("/candidates", dependencies=[Depends(csrf_guard)])
+def save_candidate(body: CandidateIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("candidatures"))):
+    run(ceei.save_candidate, db, admin, body)
+    return {"ok": True}
+
+
+@router.post("/candidates/withdraw", dependencies=[Depends(csrf_guard)])
+def withdraw(body: WithdrawIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("candidatures"))):
+    run(ceei.set_withdrawn, db, admin, body.id, body.withdrawn)
+    return {"ok": True}
+
+
+@router.get("/results", response_model=RoundResultsOut, **OUT)
+def results(tour: int | None = None, db: Session = Depends(get_db), _: AdminUser = Depends(require("resultats"))):
+    return run(ceei.round_results, db, tour)
+
+
+@router.post("/approve", dependencies=[Depends(csrf_guard)])
+def approve(body: ApproveIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("resultats"))):
+    run(ceei.confirm, db, admin, body.action, body.opens_at, body.closes_at)
+    return {"ok": True}

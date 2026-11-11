@@ -236,3 +236,21 @@ class AuditLog(Base):
     actor: Mapped[str] = mapped_column(String(200))
     action: Mapped[str] = mapped_column(String(200))
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+# ---------------------------------------------------------------- Scores en temps réel
+
+
+class ScoreSnapshot(Base):
+    """Photo des scores agrégés, prise une seule fois par intervalle de 15 minutes (§10.2).
+
+    Stockée en base pour que tous les serveurs affichent exactement les mêmes chiffres pendant
+    l'intervalle : on ne peut pas suivre l'arrivée des bulletins un par un.
+    """
+
+    __tablename__ = "score_snapshots"
+
+    round_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("election_rounds.id", ondelete="CASCADE"), primary_key=True)
+    bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    ballots_counted: Mapped[int] = mapped_column(Integer)
+    data: Mapped[list] = mapped_column(JSON)

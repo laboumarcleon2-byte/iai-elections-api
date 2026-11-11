@@ -1,0 +1,395 @@
+"""Logique de l'espace CEEI (cahier des charges §5, §6.3, §8, §10, §11).
+
+Un seul administrateur gère la plateforme : chaque action sensible est confirmée par lui
+et inscrite au journal d'audit.
+"""
+
+import base64
+import binascii
+import re
+import uuid
+from datetime import datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.elections import (
+    _aware,
+    candidate_out,
+    count_votes,
+    current_election,
+    current_round,
+    now,
+    position_out,
+    registered_voters,
+    round_candidates,
+    round_positions,
+    round_status,
+    rounds_of,
+)
+from app.models import (
+    AdminUser,
+    AuditLog,
+    Candidate,
+    Election,
+    ElectionRound,
+    Participation,
+    Position,
+    RoundCandidate,
+    RoundPosition,
+    ScoreSnapshot,
+    Student,
+    VotingToken,
+)
+from app.referentiel import is_valid_combo
+from app.schemas import PositionResult
+from app.schemas_ceei import (
+    AdminCandidateOut,
+    AuditEntryOut,
+    CandidateIn,
+    DashboardOut,
+    ElectionAdminOut,
+    InvitationRowOut,
+    PublishedOut,
+    RoundDetailOut,
+    RoundResultsOut,
+    RoundSummaryOut,
+    ScoresOut,
+    SecondRoundNeedOut,
+)
+from app.security import hash_voting_token, new_voting_token
+
+
+class ActionError(Exception):
+    """Refus métier, renvoyé au frontend sous forme de code (ex. « verrouille »)."""
+
+    def __init__(self, code: str, status: int = 409):
+        self.code, self.status = code, status
+
+
+def name_of(admin: AdminUser) -> str:
+    return f"{admin.first_name} {admin.last_name}"
+
+
+def log(db: Session, actor: str, action: str, detail: str = "") -> None:
+    db.add(AuditLog(actor=actor, action=action, detail=detail))
+
+
+def _context(db: Session) -> tuple[Election, ElectionRound]:
+    election = current_election(db)
+    r = current_round(db, election) if election else None
+    if not election or not r:
+        raise ActionError("aucune_election", 404)
+    return election, r
+
+
+# ---------------------------------------------------------------- Tableau de bord et invitations
+
+
+def dashboard(db: Session) -> DashboardOut:
+    _, r = _context(db)
+    eligible = registered_voters(db)
+    active = select(VotingToken).where(VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None)).subquery()
+    by_status = dict(db.execute(select(active.c.email_status, func.count()).group_by(active.c.email_status)).all())
+    voted = db.scalar(select(func.count()).select_from(Participation).where(Participation.round_id == r.id)) or 0
+    ceei = db.scalar(select(func.count()).select_from(Student).where(Student.is_ceei_member.is_(True))) or 0
+    return DashboardOut(
+        eligible=eligible,
+        invitations_sent=by_status.get("envoyee", 0),
+        invitation_issues=by_status.get("rejetee", 0) + by_status.get("erreur", 0),
+        voted=voted,
+        not_voted=eligible - voted,
+        ceei_members_excluded=ceei,
+    )
+
+
+def invitations(db: Session) -> list[InvitationRowOut]:
+    """Suivi des invitations du tour en cours. « hasVoted » dit seulement SI l'étudiant a voté."""
+    _, r = _context(db)
+    tokens = {
+        t.student_id: t
+        for t in db.scalars(select(VotingToken).where(VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None)))
+    }
+    voted = set(db.scalars(select(Participation.student_id).where(Participation.round_id == r.id)))
+    students = db.scalars(select(Student).where(Student.is_ceei_member.is_(False)).order_by(Student.last_name, Student.first_names))
+    rows = []
+    for s in students:
+        t = tokens.get(s.id)
+        rows.append(
+            InvitationRowOut(
+                student_id=str(s.id),
+                last_name=s.last_name,
+                first_names=s.first_names,
+                email=s.email,
+                filiere=s.filiere,
+                niveau=s.niveau,
+                email_status=t.email_status if t else "non_envoyee",  # type: ignore[arg-type]
+                sent_at=_aware(t.sent_at) if t and t.sent_at else None,
+                reissues=t.reissue_count if t else 0,
+                has_voted=s.id in voted,
+            )
+        )
+    return rows
+
+
+def reissue(db: Session, admin: AdminUser, student_id: str, reason: str) -> str:
+    """Réémission après vérification d'identité (§6.3) : révoque l'ancien jeton, en crée un nouveau.
+
+    Renvoie le nouveau jeton en clair, à transmettre par e-mail (il n'est stocké qu'haché).
+    """
+    _, r = _context(db)
+    try:
+        sid = uuid.UUID(student_id)
+    except ValueError:
+        raise ActionError("introuvable", 404) from None
+    student = db.get(Student, sid)
+    if student is None or student.is_ceei_member:
+        raise ActionError("introuvable", 404)
+    if db.get(Participation, (r.id, sid)) is not None:
+        raise ActionError("deja_vote", 409)  # la réémission ne doit jamais permettre un 2e vote
+    old = db.scalar(select(VotingToken).where(VotingToken.round_id == r.id, VotingToken.student_id == sid, VotingToken.revoked_at.is_(None)))
+    count = 0
+    if old is not None:
+        old.revoked_at = now()
+        count = old.reissue_count
+        db.flush()  # libère l'index « un seul jeton actif » avant d'insérer le nouveau
+    token = new_voting_token()
+    db.add(VotingToken(round_id=r.id, student_id=sid, token_hash=hash_voting_token(token), reissue_count=count + 1))
+    log(
+        db,
+        name_of(admin),
+        "Réémission d'invitation",
+        f"Tour {r.number} — {student.first_names} {student.last_name}, identité vérifiée. Motif : {reason or 'non précisé'}. Ancien jeton révoqué.",
+    )
+    db.commit()
+    return token
+
+
+def audit(db: Session, limit: int = 500) -> list[AuditEntryOut]:
+    return [
+        AuditEntryOut(id=str(e.id), at=_aware(e.at), actor=e.actor, action=e.action, detail=e.detail)
+        for e in db.scalars(select(AuditLog).order_by(AuditLog.at.desc()).limit(limit))
+    ]
+
+
+# ---------------------------------------------------------------- Scores en temps réel (§10.2)
+
+INTERVAL_MINUTES = 15
+THRESHOLD = 30
+
+
+def scores(db: Session, at: datetime | None = None) -> ScoresOut:
+    """Une seule photo des scores par quart d'heure, stockée en base et partagée par tous les serveurs."""
+    _, r = _context(db)
+    at = at or now()
+    start = at.replace(minute=at.minute - at.minute % INTERVAL_MINUTES, second=0, microsecond=0)
+    snap = db.get(ScoreSnapshot, (r.id, start))
+    if snap is None:
+        voters, results = count_votes(db, r)
+        snap = ScoreSnapshot(round_id=r.id, bucket_start=start, ballots_counted=voters, data=[p.model_dump() for p in results])
+        db.add(snap)
+        try:
+            db.commit()
+        except IntegrityError:  # un autre serveur l'a créée au même instant : on lit la sienne
+            db.rollback()
+            snap = db.get(ScoreSnapshot, (r.id, start))
+    below = snap.ballots_counted < THRESHOLD
+    return ScoresOut(
+        taken_at=start,
+        next_at=start + timedelta(minutes=INTERVAL_MINUTES),
+        interval_minutes=INTERVAL_MINUTES,
+        threshold=THRESHOLD,
+        ballots_counted=snap.ballots_counted,
+        below_threshold=below,
+        positions=[] if below else [PositionResult(**p) for p in snap.data],
+    )
+
+
+# ---------------------------------------------------------------- Candidatures (§5.3, §5.4)
+
+_PHOTO = re.compile(r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$")
+PHOTO_MAX_CHARS = 260_000
+
+
+def valid_photo(data_url: str) -> bool:
+    """Image JPEG, PNG ou WebP (SVG refusé), taille limitée, signature des premiers octets vérifiée."""
+    if len(data_url) > PHOTO_MAX_CHARS or not _PHOTO.match(data_url):
+        return False
+    try:
+        head = base64.b64decode(data_url.split(",", 1)[1][:24])
+    except (binascii.Error, ValueError):
+        return False
+    return head[:3] == b"\xff\xd8\xff" or head[:4] == b"\x89PNG" or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")
+
+
+def candidacies_editable(db: Session) -> bool:
+    election = current_election(db)
+    r = current_round(db, election) if election else None
+    return bool(r and r.number == 1 and round_status(r) == "a_venir")
+
+
+def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
+    if not candidacies_editable(db):
+        raise ActionError("verrouille", 423)
+    election, _ = _context(db)
+    first, last = data.first_name.strip(), data.last_name.strip().upper()
+    if not first or not last or db.get(Position, data.position_id) is None or not is_valid_combo(data.filiere, data.niveau):
+        raise ActionError("invalide", 422)
+    photo_changed = data.photo_url != "__inchangee__"
+    if photo_changed and data.photo_url and not valid_photo(data.photo_url):
+        raise ActionError("photo_invalide", 422)
+    fields = dict(
+        position_id=data.position_id,
+        first_name=first,
+        last_name=last,
+        filiere=data.filiere,
+        niveau=data.niveau,
+        slogan=data.slogan.strip(),
+        programme=[line.strip()[:160] for line in data.programme if line.strip()][:8],
+    )
+    if photo_changed:
+        fields["photo_url"] = data.photo_url or None
+    if data.id:
+        c = db.get(Candidate, _uuid(data.id))
+        if c is None or c.election_id != election.id:
+            raise ActionError("introuvable", 404)
+        for k, v in fields.items():
+            setattr(c, k, v)
+        log(db, name_of(admin), "Modification d'une candidature", f"{first} {last}")
+    else:
+        db.add(Candidate(election_id=election.id, **fields))
+        log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} — {db.get(Position, data.position_id).title}")
+    db.commit()
+
+
+def set_withdrawn(db: Session, admin: AdminUser, candidate_id: str, withdrawn: bool) -> None:
+    if not candidacies_editable(db):
+        raise ActionError("verrouille", 423)
+    c = db.get(Candidate, _uuid(candidate_id))
+    if c is None:
+        raise ActionError("introuvable", 404)
+    c.withdrawn = withdrawn
+    log(db, name_of(admin), "Retrait d'une candidature" if withdrawn else "Réactivation d'une candidature", f"{c.first_name} {c.last_name}")
+    db.commit()
+
+
+def _uuid(value: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        raise ActionError("introuvable", 404) from None
+
+
+def election_admin(db: Session) -> ElectionAdminOut:
+    election, _ = _context(db)
+    rounds = rounds_of(db, election)
+    candidates = db.scalars(select(Candidate).where(Candidate.election_id == election.id).order_by(Candidate.last_name))
+    return ElectionAdminOut(
+        election_title=election.title,
+        rounds=[
+            RoundSummaryOut(
+                number=r.number,
+                opens_at=_aware(r.opens_at),
+                closes_at=_aware(r.closes_at),
+                status=round_status(r),
+                position_ids=[p.id for p in round_positions(db, r)],
+                candidates=[candidate_out(c) for c in round_candidates(db, r)],
+            )
+            for r in rounds
+        ],
+        positions=[position_out(p) for p in db.scalars(select(Position).order_by(Position.sort_order))],
+        candidates=[AdminCandidateOut(**candidate_out(c).model_dump(), withdrawn=c.withdrawn) for c in candidates],
+        editable=candidacies_editable(db),
+    )
+
+
+# ---------------------------------------------------------------- Résultats, publication, second tour (§8, §11)
+
+
+def _tie(result: PositionResult) -> list[str]:
+    """Candidats à égalité en tête (avec au moins une voix), sinon liste vide."""
+    if not result.candidates:
+        return []
+    top = max(c.votes for c in result.candidates)
+    tied = [c.candidate_id for c in result.candidates if c.votes == top]
+    return tied if top > 0 and len(tied) > 1 else []
+
+
+def second_round_need(db: Session, election: Election) -> SecondRoundNeedOut | None:
+    rounds = rounds_of(db, election)
+    if len(rounds) != 1 or not rounds[0].published_status:
+        return None
+    _, results = count_votes(db, rounds[0])
+    ties = [(r.position_id, _tie(r)) for r in results]
+    ties = [(p, ids) for p, ids in ties if ids]
+    if not ties:
+        return None
+    return SecondRoundNeedOut(position_ids=[p for p, _ in ties], candidate_ids=[i for _, ids in ties for i in ids])
+
+
+INCIDENT = re.compile(r"suspension|prolongation|incident|annulation", re.IGNORECASE)
+
+
+def round_results(db: Session, tour: int | None) -> RoundResultsOut:
+    election, current = _context(db)
+    rounds = rounds_of(db, election)
+    r = next((x for x in rounds if x.number == tour), current)
+    voters, results = count_votes(db, r)
+    second = next((x for x in rounds if x.number == 2), None)
+    incidents = [e for e in audit(db) if INCIDENT.search(e.action)]
+    return RoundResultsOut(
+        election_title=election.title,
+        current_round=current.number,
+        round=RoundDetailOut(
+            number=r.number,
+            opens_at=_aware(r.opens_at),
+            closes_at=_aware(r.closes_at),
+            status=round_status(r),
+            published=PublishedOut(status=r.published_status, at=_aware(r.published_at)) if r.published_status and r.published_at else None,  # type: ignore[arg-type]
+            published_by=r.published_by,
+        ),
+        registered=registered_voters(db),
+        voters=voters,
+        all_positions=[position_out(p) for p in db.scalars(select(Position).order_by(Position.sort_order))],
+        positions=[position_out(p) for p in round_positions(db, r)],
+        candidates=[candidate_out(c) for c in round_candidates(db, r)],
+        results=results,
+        second_round_need=second_round_need(db, election) if r.number == 1 else None,
+        second_round_position_ids=[p.id for p in round_positions(db, second)] if second else None,
+        incidents=incidents,
+    )
+
+
+def confirm(db: Session, admin: AdminUser, action: str, opens_at: datetime | None = None, closes_at: datetime | None = None) -> None:
+    """Action sensible confirmée par l'administrateur unique, inscrite au journal (§10.3)."""
+    election, r = _context(db)
+    who = name_of(admin)
+    status = round_status(r)
+    if action == "publier_resultats":
+        if status != "cloture":
+            raise ActionError("non_disponible")
+        r.published_status, r.published_at, r.published_by = "provisoire", now(), who
+        log(db, who, "Publication des résultats", f"Tour {r.number} : résultats vérifiés et publiés (provisoires). Ouverture du délai de recours.")
+    elif action == "resultats_definitifs":
+        if r.published_status != "provisoire":
+            raise ActionError("non_disponible")
+        r.published_status = "definitif"
+        log(db, who, "Résultats définitifs", f"Tour {r.number} : résultats déclarés définitifs.")
+    elif action == "declencher_second_tour":
+        need = second_round_need(db, election)
+        if need is None:
+            raise ActionError("non_disponible")
+        if not opens_at or not closes_at or closes_at <= opens_at:
+            raise ActionError("dates_invalides", 422)
+        r2 = ElectionRound(election_id=election.id, number=2, opens_at=_aware(opens_at), closes_at=_aware(closes_at))
+        db.add(r2)
+        db.flush()
+        db.add_all(RoundPosition(round_id=r2.id, position_id=p) for p in need.position_ids)
+        db.add_all(RoundCandidate(round_id=r2.id, candidate_id=uuid.UUID(c)) for c in need.candidate_ids)
+        titles = ", ".join(db.get(Position, p).title for p in need.position_ids)
+        log(db, who, "Second tour organisé", f"Postes : {titles}. Tous les électeurs éligibles recevront une nouvelle invitation (§8.2).")
+    else:
+        raise ActionError("action_inconnue", 422)
+    db.commit()
+

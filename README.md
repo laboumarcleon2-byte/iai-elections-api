@@ -81,6 +81,16 @@ Pour tester sans les vrais fichiers : `.venv\Scripts\python scripts/generer_exem
 | `POST /api/vote/session` | Vérifie un lien d'invitation **sans consommer le jeton** |
 | `POST /api/vote/ballot` | Enregistre participation + bulletin anonyme en une transaction |
 | `POST /api/ceei/login`, `/2fa`, `/logout`, `GET /api/ceei/me` | Connexion de l'administrateur |
+| `GET /api/ceei/dashboard` | Inscrits, invitations, votants, taux (§10.1) |
+| `GET /api/ceei/scores` | Scores agrégés : une photo par quart d'heure stockée en base, masqués sous 30 bulletins (§10.2) |
+| `GET /api/ceei/invitations`, `POST /api/ceei/reissue` | Suivi des invitations ; réémission après vérification d'identité (§6.3) |
+| `GET /api/ceei/election`, `POST /api/ceei/candidates`, `/candidates/withdraw` | Candidatures et photos, modifiables seulement avant l'ouverture (§5.3) |
+| `GET /api/ceei/results?tour=`, `POST /api/ceei/approve` | Dépouillement, publication, résultats définitifs, second tour (§8, §11) |
+| `GET /api/ceei/audit` | Journal d'audit |
+
+Chaque route CEEI exige une session valide et la permission correspondante (`403 interdit` sinon).
+Après l'organisation d'un second tour, relancer `python -m app.manage invitations` : tous les électeurs
+éligibles reçoivent un nouveau jeton, qu'ils aient voté ou non au 1er tour (§8.2).
 
 Mêmes formats (camelCase) et mêmes codes d'erreur que le faux backend du frontend :
 `401 jeton_invalide`, `409 deja_vote`, `423 scrutin_ferme`, `422 bulletin_invalide`, `429 trop_de_tentatives`.
@@ -112,6 +122,5 @@ Les tests utilisent une base SQLite en mémoire : ils ne touchent jamais Neon.
 
 ## Reste à faire
 
-Routes de l'espace CEEI (tableau de bord, scores, invitations et réémission, candidatures et photos,
-publication, second tour, journal) alignées sur `frontend/src/lib/types-ceei.ts`, envoi des invitations
-par e-mail, hébergement de l'API et branchement du frontend (`API_URL`).
+Envoi des invitations par e-mail (et statut d'envoi), suspension / prolongation du scrutin (§7.5),
+hébergement de l'API, branchement de Neon et du frontend (`API_URL`, proxy Next.js pour les cookies).

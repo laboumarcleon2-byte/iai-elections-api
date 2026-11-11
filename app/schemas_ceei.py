@@ -1,0 +1,136 @@
+"""Formats de l'espace CEEI : identiques à frontend/src/lib/types-ceei.ts."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import Field
+
+from app.schemas import CamelModel, CandidateOut, PositionOut, PositionResult, RoundStatus
+
+
+class DashboardOut(CamelModel):
+    eligible: int
+    invitations_sent: int
+    invitation_issues: int
+    voted: int
+    not_voted: int
+    ceei_members_excluded: int
+
+
+class ScoresOut(CamelModel):
+    taken_at: datetime
+    next_at: datetime
+    interval_minutes: int
+    threshold: int
+    ballots_counted: int
+    below_threshold: bool
+    positions: list[PositionResult]
+
+
+class InvitationRowOut(CamelModel):
+    student_id: str
+    last_name: str
+    first_names: str
+    email: str
+    filiere: str
+    niveau: str
+    email_status: Literal["envoyee", "rejetee", "erreur", "non_envoyee"]
+    sent_at: datetime | None
+    reissues: int
+    has_voted: bool
+
+
+class AuditEntryOut(CamelModel):
+    id: str
+    at: datetime
+    actor: str
+    action: str
+    detail: str
+
+
+class AdminCandidateOut(CandidateOut):
+    withdrawn: bool
+
+
+class RoundSummaryOut(CamelModel):
+    number: int
+    opens_at: datetime
+    closes_at: datetime
+    status: RoundStatus
+    position_ids: list[str]
+    candidates: list[CandidateOut]
+
+
+class ElectionAdminOut(CamelModel):
+    election_title: str
+    rounds: list[RoundSummaryOut]
+    positions: list[PositionOut]
+    candidates: list[AdminCandidateOut]
+    editable: bool
+
+
+class PublishedOut(CamelModel):
+    status: Literal["provisoire", "definitif"]
+    at: datetime
+
+
+class RoundDetailOut(CamelModel):
+    number: int
+    opens_at: datetime
+    closes_at: datetime
+    status: RoundStatus
+    published: PublishedOut | None
+    published_by: str | None
+
+
+class SecondRoundNeedOut(CamelModel):
+    position_ids: list[str]
+    candidate_ids: list[str]
+
+
+class RoundResultsOut(CamelModel):
+    election_title: str
+    current_round: int
+    round: RoundDetailOut
+    registered: int
+    voters: int
+    all_positions: list[PositionOut]
+    positions: list[PositionOut]
+    candidates: list[CandidateOut]
+    results: list[PositionResult]
+    second_round_need: SecondRoundNeedOut | None
+    second_round_position_ids: list[str] | None
+    incidents: list[AuditEntryOut]
+
+
+# ---------------------------------------------------------------- Requêtes
+
+
+class ReissueIn(CamelModel):
+    student_id: str = Field(max_length=40)
+    reason: str = Field(default="", max_length=200)
+    identity_verified: bool
+
+
+class CandidateIn(CamelModel):
+    id: str | None = Field(default=None, max_length=40)
+    position_id: str = Field(max_length=40)
+    first_name: str = Field(max_length=80)
+    last_name: str = Field(max_length=80)
+    filiere: str = Field(max_length=8)
+    niveau: str = Field(max_length=16)
+    slogan: str = Field(default="", max_length=120)
+    programme: list[str] = Field(default_factory=list, max_length=20)
+    # Absent : photo inchangée ; null : photo retirée ; texte : nouvelle photo (data URL).
+    photo_url: str | None = Field(default="__inchangee__", max_length=300_000)
+
+
+class WithdrawIn(CamelModel):
+    id: str = Field(max_length=40)
+    withdrawn: bool
+
+
+class ApproveIn(CamelModel):
+    action: Literal["publier_resultats", "resultats_definitifs", "declencher_second_tour"]
+    opens_at: datetime | None = None
+    closes_at: datetime | None = None
