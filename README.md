@@ -59,12 +59,48 @@ Placer les fichiers Excel remplis par les étudiants dans `donnees/` (dossier **
 
 Pour tester sans les vrais fichiers : `.venv\Scripts\python scripts/generer_exemple.py donnees/exemple`.
 
+## Mise en route d'une élection
+
+```bash
+.venv\Scripts\python -m app.manage init-election --annee 2027 --ouverture 2027-03-10T08:00 --cloture 2027-03-12T18:00
+.venv\Scripts\python -m app.manage creer-admin --email admin@... --prenom Prénom --nom NOM
+.venv\Scripts\python -m app.manage invitations --base-url https://iai-togo-elections.vercel.app
+```
+
+- `creer-admin` demande le mot de passe au clavier (12 caractères minimum, jamais affiché) et affiche
+  **une seule fois** la clé de double authentification à ajouter dans une application (Google Authenticator, Aegis…).
+- `invitations` crée un jeton par électeur (membres de la CEEI exclus) et écrit les liens dans
+  `rapports/liens-invitation.csv` (sensible, exclu de Git) en attendant l'envoi par e-mail.
+
+## Routes disponibles
+
+| Route | Rôle |
+|---|---|
+| `GET /api/election` | Élection, tour en cours, postes, candidats |
+| `GET /api/results?tour=` | Résultats, seulement après publication |
+| `POST /api/vote/session` | Vérifie un lien d'invitation **sans consommer le jeton** |
+| `POST /api/vote/ballot` | Enregistre participation + bulletin anonyme en une transaction |
+| `POST /api/ceei/login`, `/2fa`, `/logout`, `GET /api/ceei/me` | Connexion de l'administrateur |
+
+Mêmes formats (camelCase) et mêmes codes d'erreur que le faux backend du frontend :
+`401 jeton_invalide`, `409 deja_vote`, `423 scrutin_ferme`, `422 bulletin_invalide`, `429 trop_de_tentatives`.
+Protection CSRF des routes CEEI : JSON obligatoire et origine vérifiée ; cookies `httpOnly`, `SameSite=Strict`,
+`Secure` en production.
+
 ## Secret du vote (§9)
 
 Trois registres séparés : électeurs (`students`, `voting_tokens` avec jetons **hachés**),
 participation (`participations` : qui a voté, sans heure) et urne (`ballots`, `ballot_choices` :
 aucune colonne vers un étudiant, un jeton ou une heure). `tests/test_secret_du_vote.py` vérifie
 automatiquement cette séparation.
+
+### Limite connue
+
+PostgreSQL attribue un numéro de transaction (`xmin`) à chaque ligne écrite. La participation et le bulletin
+étant enregistrés dans la même transaction (pour empêcher tout double vote, §7.4), une personne ayant un
+accès **direct** à la base pourrait les rapprocher. L'application n'expose jamais ces numéros. À prévoir
+avant le scrutin (§9, audit) : un rôle de base de données sans droits d'administration pour l'API, l'accès
+direct à Neon réservé et tracé, et l'étude d'un dépôt différé des bulletins.
 
 ## Tests
 
@@ -76,6 +112,6 @@ Les tests utilisent une base SQLite en mémoire : ils ne touchent jamais Neon.
 
 ## Reste à faire
 
-Authentification de l'administrateur (Argon2, TOTP, cookie signé, CSRF), routes de vote
-(transaction jeton + bulletin), routes CEEI alignées sur `frontend/src/lib/types-ceei.ts`,
-second tour, envoi des invitations par e-mail, branchement du frontend (`API_URL`).
+Routes de l'espace CEEI (tableau de bord, scores, invitations et réémission, candidatures et photos,
+publication, second tour, journal) alignées sur `frontend/src/lib/types-ceei.ts`, envoi des invitations
+par e-mail, hébergement de l'API et branchement du frontend (`API_URL`).

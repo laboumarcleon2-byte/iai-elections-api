@@ -52,3 +52,54 @@ def xlsx(tmp_path: Path):
 
 
 HEADERS = ["Nom", "Prénoms", "Contact", "Adresse e-mail", "Filière", "Niveau"]
+
+
+# ---------------------------------------------------------------- Scénario d'élection complet
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.db import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Candidate, Student  # noqa: E402
+from app.security import login_limiter, token_limiter, totp_limiter  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_limiters():
+    for limiter in (token_limiter, login_limiter, totp_limiter):
+        limiter.reset()
+    yield
+
+
+@pytest.fixture
+def client(db):
+    app.dependency_overrides[get_db] = lambda: db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def scrutin(db):
+    """Élection 2027 ouverte, 4 étudiants (dont 1 membre de la CEEI), 2 candidats président, jetons générés."""
+    from app.manage import generate_invitations, init_election
+    from app.elections import current_election, current_round
+
+    now = datetime.now(UTC)
+    election = init_election(db, 2027, now - timedelta(hours=1), now + timedelta(days=1))
+    students = [
+        Student(last_name="AGBEKO", first_names="Kossi", phone="+22890000001", email="kossi@example.com", filiere="GLSI", niveau="Licence 3"),
+        Student(last_name="MENSAH", first_names="Afi Ama", phone="+22890000002", email="afi@example.com", filiere="TC", niveau="Licence 1"),
+        Student(last_name="DOGBE", first_names="Yao", phone="+22890000003", email="yao@example.com", filiere="ASR", niveau="Licence 3"),
+        Student(last_name="LAWSON", first_names="Essi", phone="+22890000004", email="essi@example.com", filiere="TC", niveau="Licence 2", is_ceei_member=True),
+    ]
+    db.add_all(students)
+    c1 = Candidate(election_id=election.id, position_id="president", first_name="Edem", last_name="KPODAR", filiere="GLSI", niveau="Licence 3")
+    c2 = Candidate(election_id=election.id, position_id="president", first_name="Selom", last_name="AYITE", filiere="ASR", niveau="Licence 3")
+    db.add_all([c1, c2])
+    db.commit()
+    r = current_round(db, current_election(db))
+    tokens = {s.email: t for s, t in generate_invitations(db, r)}
+    return {"election": election, "round": r, "tokens": tokens, "c1": c1, "c2": c2}
