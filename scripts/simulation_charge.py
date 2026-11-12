@@ -29,13 +29,16 @@ TOKENS = ROOT / "rapports" / "simulation-jetons.txt"
 class Mesures:
     def __init__(self) -> None:
         self.data: dict[str, list[tuple[int, float]]] = defaultdict(list)
+        self.serveur: dict[str, list[float]] = defaultdict(list)  # temps passé dans l'API (en-tête Server-Timing)
 
-    def add(self, name: str, status: int, seconds: float) -> None:
+    def add(self, name: str, status: int, seconds: float, server: float | None = None) -> None:
         self.data[name].append((status, seconds))
+        if server is not None:
+            self.serveur[name].append(server)
 
     def rapport(self, titre: str, duree: float) -> dict:
         print(f"\n=== {titre} ({duree:.0f} s) ===")
-        print(f"{'requête':22} {'nb':>5} {'p50':>7} {'p95':>7} {'p99':>7} {'max':>7}  codes")
+        print(f"{'requête':22} {'nb':>5} {'p50':>7} {'p95':>7} {'p99':>7} {'max':>7}  {'API p50/p95':>13}  codes")
         out = {}
         for name, rows in self.data.items():
             lat = sorted(s for _, s in rows)
@@ -43,9 +46,12 @@ class Mesures:
             codes = defaultdict(int)
             for st, _ in rows:
                 codes[st] += 1
-            print(f"{name:22} {len(rows):>5} {q(.5):>6.2f}s {q(.95):>6.2f}s {q(.99):>6.2f}s {lat[-1]:>6.2f}s  {dict(codes)}")
+            srv = sorted(self.serveur.get(name, []))
+            api = f"{srv[len(srv) // 2] * 1000:.0f}/{srv[int(.95 * len(srv))] * 1000:.0f} ms" if srv else "-"
+            print(f"{name:22} {len(rows):>5} {q(.5):>6.2f}s {q(.95):>6.2f}s {q(.99):>6.2f}s {lat[-1]:>6.2f}s  {api:>13}  {dict(codes)}")
             out[name] = {"nb": len(rows), "p50": q(.5), "p95": q(.95), "p99": q(.99), "max": lat[-1],
-                         "moyenne": statistics.mean(lat), "codes": dict(codes)}
+                         "moyenne": statistics.mean(lat), "codes": dict(codes),
+                         "api_p50": srv[len(srv) // 2] if srv else None, "api_p95": srv[int(.95 * len(srv))] if srv else None}
         return out
 
 
@@ -53,7 +59,9 @@ async def call(client: httpx.AsyncClient, m: Mesures, name: str, method: str, ur
     t = time.perf_counter()
     try:
         res = await client.request(method, url, **kw)
-        m.add(name, res.status_code, time.perf_counter() - t)
+        timing = res.headers.get("server-timing", "")
+        server = float(timing.split("dur=")[1].split(",")[0]) / 1000 if "dur=" in timing else None
+        m.add(name, res.status_code, time.perf_counter() - t, server)
         return res
     except httpx.HTTPError:
         m.add(name, 0, time.perf_counter() - t)  # 0 = erreur réseau ou délai dépassé
