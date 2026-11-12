@@ -21,3 +21,7 @@ rapports/
 
 .vercel
 .env*
+
+# Sauvegardes chiffrées et restaurations de contrôle : jamais dans Git
+sauvegardes/
+*.iaibak

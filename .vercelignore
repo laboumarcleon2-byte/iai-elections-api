@@ -19,3 +19,7 @@ alembic/
 alembic.ini
 requirements-dev.txt
 requirements.lock
+
+# Sauvegardes : jamais envoyées
+sauvegardes/
+*.iaibak

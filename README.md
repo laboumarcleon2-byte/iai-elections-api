@@ -140,7 +140,13 @@ sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet envi
   exclut `.env` et les données d'étudiants). Migrations : `alembic upgrade head` depuis un poste avec `.env`.
 - Tâche quotidienne (vercel.json) : `/api/taches/relance-invitations` vers 7 h UTC, relance les invitations « en erreur ».
 
+## Sauvegarde et restauration
+
+`python -m app.manage sauvegarder` (fichier chiffré dans `sauvegardes/`) et `python -m app.manage restaurer --fichier …`
+(restauration de contrôle comparée table par table). Procédure complète : [docs/SAUVEGARDE-RESTAURATION.md](docs/SAUVEGARDE-RESTAURATION.md).
+Outils locaux : `pip install -r requirements-dev.txt` (bibliothèque `cryptography`).
+
 ## Reste à faire
 
-Suppression ou anonymisation des données après le délai de recours (§16.1), procédure écrite de sauvegarde et de
-restauration, organisation d'un nouveau scrutin après l'annulation d'un tour, import des vraies listes Excel.
+Organisation d'un nouveau scrutin après l'annulation d'un tour, import des vraies listes Excel, test de restauration
+avec les vraies données avant le scrutin.

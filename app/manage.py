@@ -114,6 +114,81 @@ def generate_invitations(db: Session, round_: ElectionRound) -> list[tuple[Stude
     return issued
 
 
+def _passphrase(confirm: bool) -> str:
+    """Phrase de passe de la sauvegarde : variable BACKUP_PASSPHRASE, sinon saisie au clavier (non affichée)."""
+    import os
+
+    value = os.environ.get("BACKUP_PASSPHRASE")
+    if value:
+        return value
+    value = getpass.getpass("Phrase de passe de la sauvegarde (12 caractères minimum, non affichée) : ")
+    if confirm and value != getpass.getpass("Confirmez la phrase de passe : "):
+        raise SystemExit("Les deux saisies diffèrent.")
+    return value
+
+
+def _sauvegarder(db: Session, args) -> int:
+    import time
+
+    from app.backup import BackupError, counts_of, encrypt, snapshot
+
+    payload = snapshot(db)
+    try:
+        blob = encrypt(payload, _passphrase(confirm=True))
+    except BackupError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    args.dossier.mkdir(parents=True, exist_ok=True)
+    out = args.dossier / f"iai-elections-{datetime.now(UTC):%Y%m%d-%H%M%S}.iaibak"
+    out.write_bytes(blob)
+    removed = 0
+    for old in args.dossier.glob("*.iaibak"):
+        if old != out and time.time() - old.stat().st_mtime > args.garder_jours * 86400:
+            old.unlink()
+            removed += 1
+    counts = counts_of(payload)
+    print(f"Sauvegarde chiffrée : {out} ({len(blob) / 1024:.0f} Ko, révision {payload['revision'] or 'inconnue'}).")
+    print("  " + ", ".join(f"{k} : {v}" for k, v in counts.items() if v))
+    if removed:
+        print(f"  {removed} sauvegarde(s) de plus de {args.garder_jours} jours supprimée(s).")
+    print("Conservez ce fichier ET sa phrase de passe à deux endroits différents. Sans la phrase, il est illisible.")
+    return 0
+
+
+def _restaurer(args) -> int:
+    from sqlalchemy import create_engine
+
+    from app.backup import BackupError, counts_of, decrypt, restore
+    from app.config import _with_psycopg
+
+    target = args.vers
+    if target is None:
+        path = Path("sauvegardes") / "controle-restauration.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        target = f"sqlite:///{path.as_posix()}"
+    elif not target.startswith("sqlite") and not args.confirmer:
+        print("Restauration vers PostgreSQL : ajoutez --confirmer (la base doit être vide, par exemple une nouvelle branche Neon).", file=sys.stderr)
+        return 1
+    try:
+        payload = decrypt(args.fichier.read_bytes(), _passphrase(confirm=False))
+        restored = restore(payload, create_engine(_with_psycopg(target)))
+    except BackupError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    expected = counts_of(payload)
+    bad = {k: (expected.get(k, 0), restored.get(k, 0)) for k in expected if expected.get(k, 0) != restored.get(k, 0)}
+    print(f"Sauvegarde du {payload['cree_le'][:16].replace('T', ' ')} UTC restaurée dans : {target}")
+    for name, n in expected.items():
+        if n or restored.get(name):
+            print(f"  {'OK ' if name not in bad else 'ÉCART'} {name:20} {n:>6} -> {restored.get(name, 0):>6}")
+    if bad:
+        print("RESTAURATION INCOMPLÈTE : voir les écarts ci-dessus.", file=sys.stderr)
+        return 1
+    print("Restauration vérifiée : toutes les tables ont le même nombre de lignes que la sauvegarde.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.manage")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -141,6 +216,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--envoyer", action="store_true", help="envoie les invitations par e-mail (sinon : liens écrits dans un CSV local)")
     p.add_argument("--sortie", type=Path, default=Path("rapports/liens-invitation.csv"))
     p.add_argument("--base-url", default=None, help="adresse du site (par défaut : FRONTEND_URL)")
+
+    p = sub.add_parser("sauvegarder", help="sauvegarde chiffrée de toute la base (phrase de passe demandée)")
+    p.add_argument("--dossier", type=Path, default=Path("sauvegardes"))
+    p.add_argument("--garder-jours", type=int, default=90, help="supprime les sauvegardes plus anciennes (défaut : 90 jours)")
+
+    p = sub.add_parser("restaurer", help="restaure une sauvegarde dans une base de CONTRÔLE et compare le contenu")
+    p.add_argument("--fichier", type=Path, required=True)
+    p.add_argument("--vers", help="base de destination (par défaut : sauvegardes/controle-restauration.db, jamais Neon)")
+    p.add_argument("--confirmer", action="store_true", help="obligatoire pour restaurer vers une base PostgreSQL")
 
     p = sub.add_parser("test-email", help="envoie une invitation d'exemple (lien non valide) pour vérifier l'envoi et la mise en page")
     p.add_argument("--a", dest="destinataire", required=True)
@@ -215,6 +299,10 @@ def main(argv: list[str] | None = None) -> int:
                 for s, token in issued:
                     w.writerow([s.last_name, s.first_names, s.email, f"{base_url}/vote#{token}"])
             print(f"{len(issued)} invitation(s) générée(s) pour le tour {r.number}. Liens : {args.sortie} (fichier sensible, ne pas partager).")
+        elif args.cmd == "sauvegarder":
+            return _sauvegarder(db, args)
+        elif args.cmd == "restaurer":
+            return _restaurer(args)
         elif args.cmd == "test-email":
             election = current_election(db)
             r = current_round(db, election) if election else None
