@@ -123,7 +123,8 @@ Les tests utilisent une base SQLite en mémoire : ils ne touchent jamais Neon.
 ## Reste à faire
 
 Annulation d'un tour (§7.5, cas graves), hébergement de l'API, branchement du frontend
-(`API_URL`, proxy Next.js pour les cookies), import des vraies listes Excel et dates définitives.
+(`API_URL`, proxy Next.js pour les cookies), import des vraies listes Excel.
 
 Fait : envoi des invitations par e-mail (`invitations --envoyer`, `test-email --a`), suspension,
-reprise et prolongation du scrutin (`POST /api/ceei/incident`, permission « election »).
+reprise et prolongation du scrutin (`POST /api/ceei/incident`), dates du tour fixées par
+l'administrateur CEEI avant l'ouverture (`POST /api/ceei/schedule`) — permission « election ».

@@ -305,6 +305,28 @@ def election_admin(db: Session) -> ElectionAdminOut:
     )
 
 
+# ---------------------------------------------------------------- Dates du scrutin (§3.2)
+
+
+def schedule(db: Session, admin: AdminUser, opens_at: datetime, closes_at: datetime) -> None:
+    """Fixe la période de vote du tour en cours. Possible uniquement tant que le tour n'est pas ouvert ;
+    ensuite, seules la suspension et la prolongation (§7.5) peuvent modifier l'heure de clôture."""
+    _, r = _context(db)
+    if round_status(r) != "a_venir":
+        raise ActionError("non_disponible")
+    opens, closes = _aware(opens_at), _aware(closes_at)
+    if opens <= now() or closes <= opens:
+        raise ActionError("dates_invalides", 422)
+    before = f"{_aware(r.opens_at):%d/%m/%Y %H:%M} → {_aware(r.closes_at):%d/%m/%Y %H:%M}"
+    r.opens_at, r.closes_at = opens, closes
+    sent = db.scalar(select(func.count()).select_from(VotingToken).where(VotingToken.round_id == r.id, VotingToken.sent_at.is_not(None)))
+    detail = f"Tour {r.number} : du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} (heure du Togo). Précédemment : {before}."
+    if sent:
+        detail += f" {sent} invitation(s) déjà envoyée(s) mentionnent l'ancienne clôture : informer les électeurs."
+    log(db, name_of(admin), "Configuration des dates du scrutin", detail)
+    db.commit()
+
+
 # ---------------------------------------------------------------- Incidents pendant le scrutin (§7.5)
 
 

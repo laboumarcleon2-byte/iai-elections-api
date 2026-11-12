@@ -246,3 +246,34 @@ def test_incident_motif_obligatoire_et_permission(admin_client, db, scrutin):
     a.permissions = ["resultats"]
     db.commit()
     assert incident(admin_client, "suspendre").status_code == 403
+
+
+# ---------------------------------------------------------------- Dates du scrutin
+
+
+def test_dates_fixees_par_l_admin_avant_ouverture(admin_client, db, scrutin):
+    r = scrutin["round"]
+    debut = datetime.now(UTC) + timedelta(days=10)
+    fin = debut + timedelta(days=2)
+    body = {"opensAt": debut.isoformat(), "closesAt": fin.isoformat()}
+    assert admin_client.post("/api/ceei/schedule", json=body).status_code == 409  # tour déjà ouvert
+
+    r.opens_at = datetime.now(UTC) + timedelta(hours=12)  # tour à venir
+    db.commit()
+    assert admin_client.post("/api/ceei/schedule", json={"opensAt": fin.isoformat(), "closesAt": debut.isoformat()}).status_code == 422
+    passe = datetime.now(UTC) - timedelta(hours=1)
+    assert admin_client.post("/api/ceei/schedule", json={"opensAt": passe.isoformat(), "closesAt": fin.isoformat()}).status_code == 422
+    assert admin_client.post("/api/ceei/schedule", json=body).status_code == 200
+    rnd = admin_client.get("/api/election").json()["election"]["round"]
+    assert rnd["status"] == "a_venir" and rnd["opensAt"].startswith(debut.strftime("%Y-%m-%dT%H:%M"))
+    entree = admin_client.get("/api/ceei/audit").json()[0]
+    assert entree["action"] == "Configuration des dates du scrutin" and "invitation(s) déjà envoyée(s)" not in entree["detail"]
+
+
+def test_dates_permission_election(admin_client, db, scrutin):
+    a = db.scalars(select(AdminUser)).one()
+    a.permissions = ["candidatures"]
+    db.commit()
+    debut = datetime.now(UTC) + timedelta(days=10)
+    body = {"opensAt": debut.isoformat(), "closesAt": (debut + timedelta(days=1)).isoformat()}
+    assert admin_client.post("/api/ceei/schedule", json=body).status_code == 403

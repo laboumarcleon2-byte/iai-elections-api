@@ -127,6 +127,13 @@ class CandidateIn(CamelModel):
     photo_url: str | None = Field(default="__inchangee__", max_length=300_000)
 
 
+class ScheduleIn(CamelModel):
+    """Dates d'ouverture et de clôture du tour en cours, fixées par l'administrateur CEEI avant l'ouverture."""
+
+    opens_at: datetime
+    closes_at: datetime
+
+
 class IncidentIn(CamelModel):
     """Suspension, reprise ou prolongation du scrutin (§7.5), toujours motivée."""
 
