@@ -2,5 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "fastapi",
   "regions": ["lhr1"],
-  "crons": [{ "path": "/api/taches/relance-invitations", "schedule": "0 7 * * *" }]
+  "crons": [
+    { "path": "/api/taches/relance-invitations", "schedule": "0 7 * * *" },
+    { "path": "/api/taches/conservation", "schedule": "0 3 * * *" }
+  ]
 }

@@ -25,6 +25,7 @@ from app.elections import (
     registered_voters,
     round_candidates,
     round_positions,
+    round_registered,
     round_status,
     rounds_of,
 )
@@ -486,7 +487,7 @@ def round_results(db: Session, tour: int | None) -> RoundResultsOut:
             published=PublishedOut(status=r.published_status, at=_aware(r.published_at)) if r.published_status and r.published_at else None,  # type: ignore[arg-type]
             published_by=r.published_by,
         ),
-        registered=registered_voters(db),
+        registered=round_registered(db, r),
         voters=voters,
         all_positions=[position_out(p) for p in db.scalars(select(Position).order_by(Position.sort_order))],
         positions=[position_out(p) for p in round_positions(db, r)],
@@ -507,11 +508,12 @@ def confirm(db: Session, admin: AdminUser, action: str, opens_at: datetime | Non
         if status != "cloture":
             raise ActionError("non_disponible")
         r.published_status, r.published_at, r.published_by = "provisoire", now(), who
+        r.registered_count = registered_voters(db)  # figé : la suppression ultérieure des données n'y touche pas
         log(db, who, "Publication des résultats", f"Tour {r.number} : résultats vérifiés et publiés (provisoires). Ouverture du délai de recours.")
     elif action == "resultats_definitifs":
         if r.published_status != "provisoire":
             raise ActionError("non_disponible")
-        r.published_status = "definitif"
+        r.published_status, r.definitive_at = "definitif", now()
         log(db, who, "Résultats définitifs", f"Tour {r.number} : résultats déclarés définitifs.")
     elif action == "declencher_second_tour":
         need = second_round_need(db, election)

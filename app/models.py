@@ -91,6 +91,8 @@ class Election(TimestampMixin, Base):
     list_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     list_validated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     list_validated_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Données personnelles (étudiants, participation, jetons) supprimées après le délai de recours (§16.1).
+    personal_data_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Position(Base):
@@ -125,6 +127,10 @@ class ElectionRound(TimestampMixin, Base):
     published_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # provisoire | definitif
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # Passage au statut « définitif » (fin du délai de recours) : point de départ des 3 mois de conservation.
+    definitive_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Nombre d'inscrits figé à la publication : les résultats restent justes après suppression des étudiants.
+    registered_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class RoundPosition(Base):

@@ -177,6 +177,19 @@ class SendBatchOut(CamelModel):
     remaining: int
 
 
+class DataRetentionOut(CamelModel):
+    """Conservation des données personnelles de l'élection en cours (§16.1)."""
+
+    students: int
+    participations: int
+    tokens: int
+    allowed: bool
+    reason: str | None = None
+    definitive_at: datetime | None = None
+    deadline: datetime | None = None
+    purged_at: datetime | None = None
+
+
 class IncidentIn(CamelModel):
     """Suspension, reprise ou prolongation du scrutin (§7.5), toujours motivée."""
 

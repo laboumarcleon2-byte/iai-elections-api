@@ -122,6 +122,11 @@ def registered_voters(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(Student).where(Student.is_ceei_member.is_(False))) or 0
 
 
+def round_registered(db: Session, r: ElectionRound) -> int:
+    """Inscrits d'un tour : nombre figé à la publication s'il existe, sinon la liste actuelle."""
+    return r.registered_count if r.registered_count is not None else registered_voters(db)
+
+
 def count_votes(db: Session, r: ElectionRound) -> tuple[int, list[PositionResult]]:
     """Dépouillement agrégé d'un tour : ne lit que l'urne anonyme."""
     voters = db.scalar(select(func.count()).select_from(Ballot).where(Ballot.round_id == r.id)) or 0
@@ -155,7 +160,7 @@ def public_results(db: Session, election: Election, tour: int | None = None) -> 
         round=r.number,
         published_rounds=[x.number for x in published],
         status=r.published_status,  # type: ignore[arg-type]
-        registered=registered_voters(db),
+        registered=round_registered(db, r),
         voters=voters,
         valid_ballots=voters,
         positions=positions,

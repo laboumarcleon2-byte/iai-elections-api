@@ -15,6 +15,7 @@ from app.models import AdminUser
 from app.routers.ceei_auth import csrf_guard, current_admin
 from app.schemas_ceei import (
     ApproveIn,
+    DataRetentionOut,
     AuditEntryOut,
     CandidateIn,
     DashboardOut,
@@ -153,3 +154,22 @@ def validate_list(db: Session = Depends(get_db), admin: AdminUser = Depends(requ
 def send_invitations(body: SendBatchIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("invitations"))):
     """Envoie un lot d'invitations ; l'écran rappelle tant que « remaining » est supérieur à 0."""
     return run(ceei.send_invitations_batch, db, admin, body.mode)
+
+
+@router.get("/donnees", response_model=DataRetentionOut, **OUT)
+def data_retention(db: Session = Depends(get_db), _: AdminUser = Depends(require("election"))):
+    from app import retention
+
+    return retention.personal_data_status(db)
+
+
+@router.post("/donnees/supprimer", dependencies=[Depends(csrf_guard)])
+def purge_personal_data(db: Session = Depends(get_db), admin: AdminUser = Depends(require("election"))):
+    """Suppression des données personnelles à la fin du délai de recours (§16.1). Irréversible."""
+    from app import retention
+
+    try:
+        counts = retention.purge_personal_data(db, ceei.name_of(admin))
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from None
+    return {"ok": True, **counts}

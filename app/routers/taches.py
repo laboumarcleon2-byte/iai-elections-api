@@ -1,6 +1,8 @@
 """Tâches planifiées, appelées par Vercel Cron (vercel.json) avec la clé CRON_SECRET.
 
-Relance quotidienne des invitations restées « en erreur » après un échec temporaire (§6.5).
+- relance quotidienne des invitations restées « en erreur » après un échec temporaire (§6.5) ;
+- conservation des données (§16.1) : liens des tours clos, journal de plus de 12 mois, données
+  personnelles 3 mois après les résultats définitifs.
 """
 
 import hmac
@@ -52,3 +54,14 @@ def relance_invitations(db: Session = Depends(get_db), authorization: str | None
         if res.remaining == 0 or res.sent == 0:
             break
     return {"ok": True, **total}
+
+
+@router.get("/conservation")
+def conservation(db: Session = Depends(get_db), authorization: str | None = Header(default=None)):
+    from app import retention
+
+    _check(authorization)
+    tokens = retention.purge_closed_round_tokens(db)
+    audit = retention.purge_old_audit(db)
+    personal = retention.auto_purge_if_due(db)
+    return {"ok": True, "liens_supprimes": tokens, "journal_supprime": audit, "donnees_personnelles": personal}
