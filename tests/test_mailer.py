@@ -63,10 +63,13 @@ def test_contenu_de_l_invitation(smtp):
     )
     text = msg.get_body(("plain",)).get_content()
     html = msg.get_body(("html",)).get_content()
-    assert "https://vote.example/vote#JETON-SECRET" in text and "https://vote.example/vote#JETON-SECRET" in html
+    # Le lien n'est jamais écrit en clair : il est seulement derrière le bouton.
+    assert "JETON-SECRET" not in text
+    assert html.count("JETON-SECRET") == 1 and 'href="https://vote.example/vote#JETON-SECRET"' in html
+    assert "copiez ce lien" not in html
     assert "JETON-SECRET" not in msg["Subject"]  # jamais de jeton dans le sujet
     assert "mercredi 3 mars 2027 à 18:00" in text
-    assert "Bonjour Afi" in text and "ne le transférez à personne" in text
+    assert "Bonjour Afi" in text and "NE TRANSFÉREZ PAS CE MESSAGE" in text and "Ne transférez pas ce message" in html
 
 
 def test_envoi_des_invitations_et_statuts(db, scrutin, smtp):
@@ -96,7 +99,7 @@ def test_reemission_envoie_le_nouveau_lien(client, db, scrutin, smtp):
     assert res["emailStatus"] == "envoyee"
     (msg,) = smtp.sent
     assert msg["To"] == "afi@example.com" and msg["Subject"].startswith("Nouvelle invitation")
-    assert res["demoLink"].split("#")[1] in msg.get_body(("plain",)).get_content()
+    assert res["demoLink"].split("#")[1] in msg.get_body(("html",)).get_content()
     row = next(r for r in client.get("/api/ceei/invitations").json() if r["email"] == "afi@example.com")
     assert row["emailStatus"] == "envoyee" and row["sentAt"]
 

@@ -65,12 +65,14 @@ def build_invitation(
 
 {intro}
 
-Votre lien personnel pour voter :
-{link}
+Pour voter, appuyez sur le bouton « Accéder à mon bulletin » de ce message
+(affichez-le dans votre messagerie habituelle si vous ne voyez pas le bouton).
 
 Le scrutin se clôture le {cloture} (heure du Togo).
 
-Ce lien est personnel : ne le transférez à personne. Il ne permet de voter qu'une seule fois.
+IMPORTANT — NE TRANSFÉREZ PAS CE MESSAGE. Le bouton est votre accès personnel au vote :
+la personne qui l'utilise vote à votre place, et vous ne pourrez plus voter ensuite.
+Il ne permet de voter qu'une seule fois. Céder ou vendre son vote est contraire au règlement électoral.
 Ouvrir le lien n'enregistre pas votre vote : vous pourrez consulter les candidats, faire vos choix,
 vérifier le récapitulatif, puis confirmer.
 
@@ -104,8 +106,8 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
 <a href="{escape(link)}" style="display:inline-block;background:#eab444;color:#08173f;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:8px">Accéder à mon bulletin</a>
 </p>
 <p style="margin:0 0 12px">Clôture du scrutin : <strong>{escape(cloture)}</strong> (heure du Togo).</p>
-<p style="margin:0 0 12px;font-size:14px;color:#545e6f">Ce lien est <strong>personnel</strong> : ne le transférez à personne. Il ne permet de voter qu'une seule fois. Ouvrir le lien n'enregistre pas votre vote.</p>
-<p style="margin:0;font-size:13px;color:#545e6f">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br><span style="word-break:break-all">{escape(link)}</span></p>
+<p style="margin:0 0 12px;padding:12px 14px;border-left:4px solid #b42318;background:#fdecea;font-size:14px;color:#5c1410"><strong>Ne transférez pas ce message.</strong> Le bouton est votre accès personnel au vote : la personne qui l'utilise vote à votre place, et vous ne pourrez plus voter ensuite. Céder ou vendre son vote est contraire au règlement électoral.</p>
+<p style="margin:0;font-size:13px;color:#545e6f">Il ne permet de voter qu'une seule fois. Ouvrir le bulletin n'enregistre pas votre vote. En cas de problème, demandez une nouvelle invitation à la CEEI.</p>
 </td></tr>
 <tr><td style="padding:16px 24px;border-top:1px solid #dfd7c5;font-size:12px;color:#545e6f">
 La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.<br><br>
