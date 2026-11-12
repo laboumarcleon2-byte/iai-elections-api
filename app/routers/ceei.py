@@ -16,6 +16,8 @@ from app.routers.ceei_auth import csrf_guard, current_admin
 from app.schemas_ceei import (
     ApproveIn,
     DataRetentionOut,
+    ElectionCreateIn,
+    ElectionSettingsIn,
     AuditEntryOut,
     CandidateIn,
     DashboardOut,
@@ -173,3 +175,17 @@ def purge_personal_data(db: Session = Depends(get_db), admin: AdminUser = Depend
     except ValueError as exc:
         raise HTTPException(409, detail=str(exc)) from None
     return {"ok": True, **counts}
+
+
+@router.post("/elections", dependencies=[Depends(csrf_guard)])
+def create_election(body: ElectionCreateIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("election"))):
+    """Création d'une élection et de son 1er tour (§5.1)."""
+    run(ceei.create_election, db, admin, body)
+    return {"ok": True}
+
+
+@router.post("/election/settings", dependencies=[Depends(csrf_guard)])
+def election_settings(body: ElectionSettingsIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("election"))):
+    """Intitulé, description et postes de l'élection, avant l'ouverture du 1er tour."""
+    run(ceei.update_election_settings, db, admin, body)
+    return {"ok": True}

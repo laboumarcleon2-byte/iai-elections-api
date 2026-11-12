@@ -266,7 +266,8 @@ def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
     if not candidacies_editable(db):
         raise ActionError("verrouille", 423)
     election, _ = _context(db)
-    if db.get(Position, data.position_id) is None:
+    r1 = next((x for x in rounds_of(db, election) if x.number == 1), None)
+    if db.get(Position, data.position_id) is None or db.get(RoundPosition, (r1.id, data.position_id)) is None:
         raise ActionError("invalide", 422)
     try:
         student = db.get(Student, uuid.UUID(data.student_id))
@@ -342,6 +343,10 @@ def election_admin(db: Session) -> ElectionAdminOut:
     candidates = db.scalars(select(Candidate).where(Candidate.election_id == election.id).order_by(Candidate.last_name))
     return ElectionAdminOut(
         election_title=election.title,
+        election_description=election.description or "",
+        election_year=election.year,
+        can_create_new=election_finished(db, election),
+        settings_editable=settings_editable(db, election),
         rounds=[
             RoundSummaryOut(
                 number=r.number,
@@ -682,3 +687,91 @@ def send_invitations_batch(
         sent=counts["envoyee"], rejected=counts["rejetee"], errors=counts["erreur"],
         remaining=status.to_send if mode == "nouvelles" else status.errors,
     )
+
+
+# ---------------------------------------------------------------- Configuration des élections (§5.1)
+
+
+def election_finished(db: Session, election: Election) -> bool:
+    """Tous les tours ont des résultats définitifs ou sont annulés, et aucun second tour n'est attendu."""
+    rounds = rounds_of(db, election)
+    if not rounds or any(r.published_status != "definitif" and round_status(r) != "annule" for r in rounds):
+        return False
+    return second_round_need(db, election) is None
+
+
+def settings_editable(db: Session, election: Election) -> bool:
+    r = current_round(db, election)
+    return bool(r and r.number == 1 and round_status(r) == "a_venir")
+
+
+def _ensure_positions(db: Session) -> None:
+    from app.referentiel import POSTES
+
+    for order, p in enumerate(POSTES, start=1):
+        if db.get(Position, p["id"]) is None:
+            db.add(Position(id=p["id"], title=p["title"], description=p["description"], sort_order=order))
+    db.flush()
+
+
+def _check_positions(db: Session, position_ids: list[str]) -> list[str]:
+    ids = list(dict.fromkeys(position_ids))  # sans doublon, dans l'ordre reçu
+    if not ids or any(db.get(Position, pid) is None for pid in ids):
+        raise ActionError("postes_invalides", 422)
+    return ids
+
+
+def create_election(db: Session, admin: AdminUser, data) -> None:
+    """Crée l'élection et son 1er tour. Refusé si l'élection en cours n'est pas terminée."""
+    current = current_election(db)
+    if current is not None and not election_finished(db, current):
+        raise ActionError("election_en_cours", 409)
+    opens, closes = _aware(data.opens_at), _aware(data.closes_at)
+    if opens <= now() or closes <= opens:
+        raise ActionError("dates_invalides", 422)
+    _ensure_positions(db)
+    ids = _check_positions(db, data.position_ids)
+    election = Election(title=data.title.strip(), description=data.description.strip(), year=data.year)
+    db.add(election)
+    db.flush()
+    r1 = ElectionRound(election_id=election.id, number=1, opens_at=opens, closes_at=closes)
+    db.add(r1)
+    db.flush()
+    db.add_all(RoundPosition(round_id=r1.id, position_id=pid) for pid in ids)
+    log(
+        db,
+        name_of(admin),
+        "Création de l'élection",
+        f"{election.title} ({election.year}) — tour 1 du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} ; {len(ids)} poste(s).",
+    )
+    db.commit()
+
+
+def update_election_settings(db: Session, admin: AdminUser, data) -> None:
+    """Intitulé, description et postes, tant que le 1er tour n'est pas ouvert."""
+    election, r = _context(db)
+    if not settings_editable(db, election):
+        raise ActionError("non_disponible")
+    changes = []
+    title, description = data.title.strip(), data.description.strip()
+    if title != election.title:
+        changes.append(f"intitulé : « {title} »")
+    if description != (election.description or ""):
+        changes.append("description modifiée")
+    election.title, election.description = title, description
+    if data.position_ids is not None:
+        ids = _check_positions(db, data.position_ids)
+        current = {rp.position_id for rp in db.scalars(select(RoundPosition).where(RoundPosition.round_id == r.id))}
+        removed = current - set(ids)
+        if removed and db.scalar(
+            select(func.count()).select_from(Candidate).where(Candidate.election_id == election.id, Candidate.position_id.in_(removed))
+        ):
+            raise ActionError("candidats_sur_poste", 409)
+        for pid in removed:
+            db.delete(db.get(RoundPosition, (r.id, pid)))
+        db.add_all(RoundPosition(round_id=r.id, position_id=pid) for pid in set(ids) - current)
+        if set(ids) != current:
+            changes.append(f"{len(ids)} poste(s) à pourvoir")
+    if changes:
+        log(db, name_of(admin), "Paramètres de l'élection", "; ".join(changes) + ".")
+    db.commit()

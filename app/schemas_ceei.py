@@ -77,6 +77,12 @@ class RoundSummaryOut(CamelModel):
 
 class ElectionAdminOut(CamelModel):
     election_title: str
+    election_description: str = ""
+    election_year: int = 0
+    # L'élection est terminée (résultats définitifs ou tours annulés) : une nouvelle peut être créée.
+    can_create_new: bool = False
+    # Titre, description et postes modifiables (avant l'ouverture du 1er tour).
+    settings_editable: bool = False
     rounds: list[RoundSummaryOut]
     positions: list[PositionOut]
     candidates: list[AdminCandidateOut]
@@ -188,6 +194,23 @@ class DataRetentionOut(CamelModel):
     definitive_at: datetime | None = None
     deadline: datetime | None = None
     purged_at: datetime | None = None
+
+
+class ElectionCreateIn(CamelModel):
+    """Nouvelle élection (§5.1) : intitulé, description, année, période du 1er tour, postes à pourvoir."""
+
+    title: str = Field(min_length=5, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    year: int = Field(ge=2020, le=2100)
+    opens_at: datetime
+    closes_at: datetime
+    position_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+class ElectionSettingsIn(CamelModel):
+    title: str = Field(min_length=5, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    position_ids: list[str] | None = Field(default=None, min_length=1, max_length=20)
 
 
 class IncidentIn(CamelModel):
