@@ -138,3 +138,33 @@ def test_compteurs_partages_et_empreintes(db):
     assert lim.hit(db, "198.51.100.7") and lim.hit(db, "198.51.100.7")
     assert not RateLimiter("essai", 2, 60).hit(db, "198.51.100.7")  # autre « instance », même base
     assert all("198.51.100.7" not in h.key_hash for h in db.query(RateLimitHit))
+
+
+def test_session_prolongee_par_l_activite_et_limitee_a_8h(client, admin, monkeypatch):
+    from app.routers import ceei_auth
+
+    connecter(client, None)
+    avant = client.cookies.get("ceei_session")
+    res = client.post("/api/ceei/session/refresh", json={})
+    assert res.status_code == 200 and res.json()["expiresIn"] == 30 * 60
+    assert client.cookies.get("ceei_session") != avant  # nouveau cookie, 30 min de plus
+    assert client.get("/api/ceei/me").status_code == 200
+
+    # 8 h après la connexion, plus de prolongation : il faut se reconnecter.
+    monkeypatch.setattr(ceei_auth, "SESSION_MAX_AGE", -1)  # comme si la connexion datait de plus de 8 h
+    res = client.post("/api/ceei/session/refresh", json={})
+    assert res.status_code == 401 and res.json()["error"] == "session_trop_longue"
+
+
+def test_prolongation_sans_session_refusee(client, admin):
+    assert client.post("/api/ceei/session/refresh", json={}).status_code == 401
+
+
+def test_cookie_de_session_sans_caractere_reencode(client, admin):
+    # Le relais Next.js réencode les cookies : la session ne doit contenir aucun caractère qu'il modifierait.
+    from urllib.parse import quote
+
+    connecter(client, None)
+    valeur = client.cookies.get("ceei_session")
+    assert quote(valeur, safe="") == valeur.replace("=", "%3D")  # seuls « = » éventuels seraient touchés
+    assert "=" not in valeur

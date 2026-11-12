@@ -7,6 +7,7 @@ Mêmes routes et mêmes réponses que le faux backend du frontend.
 
 import hmac
 import secrets
+import time
 import uuid
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
@@ -34,6 +35,24 @@ router = APIRouter(prefix="/api/ceei", tags=["ceei"])
 
 PRE_COOKIE, SESSION_COOKIE = "ceei_pre", "ceei_session"
 PRE_TTL, SESSION_TTL = 10 * 60, 30 * 60
+# La session se prolonge tant que l'administrateur est actif, mais jamais au-delà de 8 h après la connexion.
+SESSION_MAX_AGE = 8 * 3600
+
+
+def _session_parts(token: str | None) -> tuple[str, int] | None:
+    """Session signée « compte_heure de connexion » ; None si absente, falsifiée ou expirée.
+
+    Séparateur « _ » : le serveur Next.js réencode les cookies qu'il relaie (« : » deviendrait « %3A »
+    et la signature ne correspondrait plus) ; « _ » n'est jamais réencodé."""
+    subject = verify_signed(token, "ses")
+    if not subject:
+        return None
+    admin_id, _, auth_time = subject.partition("_")
+    return admin_id, int(auth_time) if auth_time.isdigit() else 0
+
+
+def _issue_session(response: Response, admin_id: str, auth_time: int) -> None:
+    _set_cookie(response, SESSION_COOKIE, issue_signed("ses", f"{admin_id}_{auth_time}", SESSION_TTL), SESSION_TTL)
 
 
 def csrf_guard(request: Request) -> None:
@@ -57,8 +76,11 @@ def account_out(a: AdminUser) -> AccountOut:
 
 def current_admin(db: Session = Depends(get_db), ceei_session: str | None = Cookie(default=None)) -> AdminUser:
     """Dépendance des routes CEEI : session signée valide et compte actif."""
-    subject = verify_signed(ceei_session, "ses")
-    admin = db.get(AdminUser, uuid.UUID(subject)) if subject else None
+    parts = _session_parts(ceei_session)
+    try:
+        admin = db.get(AdminUser, uuid.UUID(parts[0])) if parts else None
+    except ValueError:
+        admin = None
     if admin is None or not admin.is_active:
         raise HTTPException(401, detail="non_connecte")
     return admin
@@ -99,7 +121,7 @@ def second_factor(body: TotpIn, response: Response, db: Session = Depends(get_db
     if not hmac.compare_digest(login_code_tag(admin_id, salt, code), tag):
         raise HTTPException(401, detail="code_invalide")
     response.delete_cookie(PRE_COOKIE, path="/")
-    _set_cookie(response, SESSION_COOKIE, issue_signed("ses", str(admin.id), SESSION_TTL), SESSION_TTL)
+    _issue_session(response, str(admin.id), int(time.time()))
     db.add(AuditLog(actor=f"{admin.first_name} {admin.last_name}", action="Connexion", detail="Connexion avec double authentification (code reçu par e-mail)."))
     db.commit()
     return {"ok": True}
@@ -114,3 +136,17 @@ def logout(response: Response):
 @router.get("/me", response_model=AccountOut, response_model_by_alias=True)
 def me(admin: AdminUser = Depends(current_admin)):
     return account_out(admin)
+
+
+@router.post("/session/refresh", dependencies=[Depends(csrf_guard)])
+def refresh_session(response: Response, admin: AdminUser = Depends(current_admin), ceei_session: str | None = Cookie(default=None)):
+    """Prolonge la session de 30 minutes après une activité de l'administrateur (clic, saisie…).
+
+    Appelée par l'écran, jamais par les actualisations automatiques : sans activité, la session expire.
+    """
+    _, auth_time = _session_parts(ceei_session)  # type: ignore[misc]  # current_admin a validé la session
+    if time.time() - auth_time > SESSION_MAX_AGE:
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        raise HTTPException(401, detail="session_trop_longue")
+    _issue_session(response, str(admin.id), auth_time)
+    return {"ok": True, "expiresIn": SESSION_TTL}
