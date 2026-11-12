@@ -15,9 +15,10 @@ class Base(DeclarativeBase):
 def make_engine(url: str):
     if url.startswith("sqlite"):
         return create_engine(url, connect_args={"check_same_thread": False})
-    # Neon met en veille les bases inactives et coupe les connexions oisives :
-    # pool_pre_ping vérifie chaque connexion avant usage, pool_recycle évite les connexions périmées.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=300, pool_size=5, max_overflow=5)
+    # Neon met la base en veille après 5 minutes sans activité et coupe alors les connexions.
+    # Une connexion de moins de 4 minutes a donc forcément servi pendant que la base était active :
+    # pool_recycle=240 suffit, sans « ping » avant chaque requête (un aller-retour réseau de moins).
+    return create_engine(url, pool_pre_ping=False, pool_recycle=240, pool_size=5, max_overflow=5)
 
 
 engine = make_engine(get_settings().sqlalchemy_url)

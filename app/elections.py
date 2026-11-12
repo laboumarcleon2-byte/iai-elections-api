@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -80,8 +80,8 @@ def round_candidates(db: Session, r: ElectionRound) -> list[Candidate]:
         Candidate.position_id.in_(position_ids),
     )
     qualified = select(RoundCandidate.candidate_id).where(RoundCandidate.round_id == r.id)
-    if db.scalar(select(func.count()).select_from(qualified.subquery())):
-        query = query.where(Candidate.id.in_(qualified))
+    # En une seule requête : s'il existe une liste de qualifiés pour ce tour, on s'y limite.
+    query = query.where(or_(~exists(qualified), Candidate.id.in_(qualified)))
     return list(db.scalars(query.order_by(Candidate.last_name, Candidate.first_name)))
 
 
