@@ -20,6 +20,9 @@ from app.schemas_ceei import (
     DashboardOut,
     ElectionAdminOut,
     IncidentIn,
+    InvitationsStatusOut,
+    SendBatchIn,
+    SendBatchOut,
     ScheduleIn,
     InvitationRowOut,
     ReissueIn,
@@ -132,3 +135,21 @@ def schedule(body: ScheduleIn, db: Session = Depends(get_db), admin: AdminUser =
 def students(q: str = "", db: Session = Depends(get_db), _: AdminUser = Depends(require("candidatures"))):
     """Recherche d'un étudiant de la liste électorale pour une candidature (§5.4)."""
     return run(ceei.search_students, db, q[:80])
+
+
+@router.get("/invitations/status", response_model=InvitationsStatusOut, **OUT)
+def invitations_status(db: Session = Depends(get_db), _: AdminUser = Depends(require("invitations"))):
+    return run(ceei.invitations_status, db)
+
+
+@router.post("/electoral-list/validate", dependencies=[Depends(csrf_guard)])
+def validate_list(db: Session = Depends(get_db), admin: AdminUser = Depends(require("invitations"))):
+    """Arrêt de la liste électorale par la CEEI, préalable à l'envoi des invitations (§4.5)."""
+    run(ceei.validate_list, db, admin)
+    return {"ok": True}
+
+
+@router.post("/invitations/send", response_model=SendBatchOut, dependencies=[Depends(csrf_guard)], **OUT)
+def send_invitations(body: SendBatchIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("invitations"))):
+    """Envoie un lot d'invitations ; l'écran rappelle tant que « remaining » est supérieur à 0."""
+    return run(ceei.send_invitations_batch, db, admin, body.mode)

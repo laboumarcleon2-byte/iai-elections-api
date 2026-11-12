@@ -36,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("chemins", nargs="+", help="fichiers .xlsx ou dossiers qui en contiennent")
     parser.add_argument("--membres-ceei", type=Path, help="liste des e-mails des membres de la CEEI (.txt ou .xlsx)")
     parser.add_argument("--appliquer", action="store_true", help="écrit les étudiants valides en base (sinon : contrôle seulement)")
+    parser.add_argument("--motif", help="obligatoire si la liste électorale est déjà validée : raison de l'ajout (inscrite au journal)")
     parser.add_argument("--rapport", type=Path, default=Path("rapports"), help="dossier du compte rendu CSV")
     args = parser.parse_args(argv)
 
@@ -51,7 +52,19 @@ def main(argv: list[str] | None = None) -> int:
     with SessionLocal() as db:
         check_against_database(report, db)
         if args.appliquer and report.valid:
-            save(report, db)
+            from sqlalchemy import select
+
+            from app.models import Election
+
+            validated = db.scalar(select(Election).where(Election.list_validated_at.is_not(None)))
+            if validated is not None:
+                # §4.5 : après validation, tout ajout est une procédure exceptionnelle, motivée et tracée.
+                if not (args.motif and len(args.motif.strip()) >= 5):
+                    print("La liste électorale est déjà validée : ajoutez --motif \"…\" (raison de l'ajout, inscrite au journal).", file=sys.stderr)
+                    return 1
+                save(report, db, actor=f"Script d'import (après validation de la liste) — motif : {args.motif.strip()[:120]}")
+            else:
+                save(report, db)
 
     args.rapport.mkdir(parents=True, exist_ok=True)
     out = args.rapport / f"import-{datetime.now():%Y%m%d-%H%M%S}.csv"

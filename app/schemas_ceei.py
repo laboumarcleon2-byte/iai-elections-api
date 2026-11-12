@@ -148,6 +148,35 @@ class ScheduleIn(CamelModel):
     closes_at: datetime
 
 
+class InvitationsStatusOut(CamelModel):
+    """État de la liste électorale et des envois pour le tour en cours."""
+
+    round_number: int
+    round_status: str
+    list_validated_at: datetime | None = None
+    list_validated_by: str | None = None
+    list_validated_count: int | None = None
+    eligible: int
+    ceei_excluded: int
+    to_send: int  # électeurs sans invitation pour ce tour
+    sent: int
+    rejected: int  # adresse refusée par le serveur de messagerie
+    errors: int  # échec temporaire : peut être renvoyé
+    mail_enabled: bool
+
+
+class SendBatchIn(CamelModel):
+    # « nouvelles » : électeurs sans invitation ; « erreurs » : nouvel essai des envois en erreur.
+    mode: Literal["nouvelles", "erreurs"] = "nouvelles"
+
+
+class SendBatchOut(CamelModel):
+    sent: int
+    rejected: int
+    errors: int
+    remaining: int
+
+
 class IncidentIn(CamelModel):
     """Suspension, reprise ou prolongation du scrutin (§7.5), toujours motivée."""
 

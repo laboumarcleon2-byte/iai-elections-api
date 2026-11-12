@@ -123,3 +123,100 @@ def test_logo_par_adresse_sans_piece_jointe(smtp):
         html = msg.get_body(("html",)).get_content()
         assert 'src="https://vote.example/logo-email.png"' in html
         assert not [p for p in msg.walk() if p.get_content_maintype() == "image"]  # aucune image jointe
+
+
+# ---------------------------------------------------------------- Validation de la liste et envoi depuis l'espace CEEI
+
+
+@pytest.fixture
+def admin_ceei(client, db):
+    from app.manage import create_admin
+
+    from .conftest import SENT_CODES
+
+    create_admin(db, "admin@ceei.example", "un-mot-de-passe-solide-2027", "A", "B")
+    client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "un-mot-de-passe-solide-2027"})
+    client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]})
+    return client
+
+
+def _sans_invitations(db):
+    for vt in db.scalars(select(VotingToken)):
+        db.delete(vt)
+    db.commit()
+
+
+def test_validation_puis_envoi_par_lots(admin_ceei, db, scrutin, smtp):
+    _sans_invitations(db)
+    c = admin_ceei
+    st = c.get("/api/ceei/invitations/status").json()
+    assert (st["eligible"], st["ceeiExcluded"], st["toSend"], st["listValidatedAt"], st["mailEnabled"]) == (3, 1, 3, None, True)
+    # Pas d'envoi avant la validation de la liste (§4.5).
+    assert c.post("/api/ceei/invitations/send", json={}).json()["error"] == "liste_non_validee"
+    assert c.post("/api/ceei/electoral-list/validate", json={}).status_code == 200
+    assert c.post("/api/ceei/electoral-list/validate", json={}).json()["error"] == "deja_validee"
+    st = c.get("/api/ceei/invitations/status").json()
+    assert st["listValidatedCount"] == 3 and st["listValidatedAt"]
+
+    smtp.refuse = {"yao@example.com"}
+    res = c.post("/api/ceei/invitations/send", json={"mode": "nouvelles"}).json()
+    assert res == {"sent": 2, "rejected": 1, "errors": 0, "remaining": 0}
+    assert {m["To"] for m in smtp.sent} == {"kossi@example.com", "afi@example.com"}
+    assert "essi@example.com" not in {m["To"] for m in smtp.sent}  # membre de la CEEI
+    # Un second appel ne renvoie rien : chacun n'est invité qu'une fois.
+    assert c.post("/api/ceei/invitations/send", json={}).json()["sent"] == 0
+    journal = [e["action"] for e in c.get("/api/ceei/audit").json()]
+    assert "Validation de la liste électorale" in journal and "Envoi des invitations" in journal
+
+
+def test_lots_et_nouvel_essai_des_erreurs(admin_ceei, db, scrutin, smtp, monkeypatch):
+    import smtplib
+
+    from app import ceei
+    from app.models import AdminUser
+
+    _sans_invitations(db)
+    admin_ceei.post("/api/ceei/electoral-list/validate", json={})
+    admin = db.scalars(select(AdminUser)).one()
+    # Lot d'un seul message : il en reste 2.
+    assert ceei.send_invitations_batch(db, admin, "nouvelles", batch=1).remaining == 2
+
+    original = smtp.send_message
+
+    def panne(self, msg):
+        if msg["To"] == "afi@example.com":  # Kossi (AGBEKO) est parti dans le 1er lot
+            raise smtplib.SMTPDataError(451, b"essayez plus tard")
+        return original(self, msg)
+
+    monkeypatch.setattr(smtp, "send_message", panne)
+    res = ceei.send_invitations_batch(db, admin, "nouvelles")
+    assert (res.errors, res.remaining) == (1, 0)
+    assert admin_ceei.get("/api/ceei/invitations/status").json()["errors"] == 1
+
+    monkeypatch.setattr(smtp, "send_message", original)
+    res = admin_ceei.post("/api/ceei/invitations/send", json={"mode": "erreurs"}).json()
+    assert (res["sent"], res["remaining"]) == (1, 0)
+    # L'ancien jeton du message en erreur est révoqué : un seul jeton actif par électeur.
+    actifs = db.scalars(select(VotingToken).where(VotingToken.revoked_at.is_(None))).all()
+    assert len(actifs) == 3
+
+
+def test_envoi_impossible_sans_gmail_ne_consomme_personne(admin_ceei, db, scrutin, monkeypatch):
+    _sans_invitations(db)
+    admin_ceei.post("/api/ceei/electoral-list/validate", json={})
+    res = admin_ceei.post("/api/ceei/invitations/send", json={})
+    assert res.status_code == 503 and res.json()["error"] == "envoi_impossible"
+    assert admin_ceei.get("/api/ceei/invitations/status").json()["toSend"] == 3
+
+
+def test_liens_csv_jamais_envoyes_comptes_a_envoyer(admin_ceei, db, scrutin, smtp):
+    # Le scénario a généré des liens (comme la commande CSV) sans les envoyer : ils restent « à envoyer ».
+    st = admin_ceei.get("/api/ceei/invitations/status").json()
+    assert (st["toSend"], st["sent"]) == (3, 0)
+    admin_ceei.post("/api/ceei/electoral-list/validate", json={})
+    assert admin_ceei.post("/api/ceei/invitations/send", json={}).json()["sent"] == 3
+    # L'ancien lien CSV ne fonctionne plus : seul le lien envoyé par e-mail est valable.
+    ancien = scrutin["tokens"]["afi@example.com"]
+    assert admin_ceei.post("/api/vote/session", json={"token": ancien}).status_code == 401
+    actifs = db.scalars(select(VotingToken).where(VotingToken.revoked_at.is_(None))).all()
+    assert len(actifs) == 3 and {t.email_status for t in actifs} == {"envoyee"}

@@ -87,6 +87,10 @@ class Election(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     year: Mapped[int] = mapped_column(Integer)
+    # Liste électorale arrêtée et validée par la CEEI avant l'envoi des invitations (§4.5).
+    list_validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    list_validated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    list_validated_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Position(Base):

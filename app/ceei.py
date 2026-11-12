@@ -57,6 +57,8 @@ from app.schemas_ceei import (
     RoundSummaryOut,
     ScoresOut,
     SecondRoundNeedOut,
+    InvitationsStatusOut,
+    SendBatchOut,
     StudentPickOut,
 )
 from app.security import hash_voting_token, new_voting_token
@@ -540,3 +542,130 @@ def send_reissued_invitation(db: Session, student_id: str, token: str) -> str:
     vt.email_status, vt.sent_at = status, now()
     db.commit()
     return status
+
+
+# ---------------------------------------------------------------- Liste électorale et envoi des invitations (§3.2, §4.5, §6)
+
+SEND_BATCH = 20  # messages par appel : reste sous la durée maximale d'une requête et ménage Gmail
+
+
+def _eligible_without_invitation(r: ElectionRound):
+    """Électeurs à qui aucune invitation n'est encore partie pour ce tour : sans jeton, ou avec un jeton
+    jamais envoyé par e-mail (lien généré en CSV par l'outil technique). Ce dernier sera remplacé."""
+    delivered = select(VotingToken.student_id).where(
+        VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None), VotingToken.email_status != "non_envoyee"
+    )
+    return select(Student).where(Student.is_ceei_member.is_(False), Student.id.not_in(delivered))
+
+
+def invitations_status(db: Session) -> InvitationsStatusOut:
+    from app.config import get_settings
+
+    election, r = _context(db)
+    active = select(VotingToken).where(VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None)).subquery()
+    by_status = dict(db.execute(select(active.c.email_status, func.count()).group_by(active.c.email_status)).all())
+    return InvitationsStatusOut(
+        round_number=r.number,
+        round_status=round_status(r),
+        list_validated_at=_aware(election.list_validated_at) if election.list_validated_at else None,
+        list_validated_by=election.list_validated_by,
+        list_validated_count=election.list_validated_count,
+        eligible=registered_voters(db),
+        ceei_excluded=db.scalar(select(func.count()).select_from(Student).where(Student.is_ceei_member.is_(True))) or 0,
+        to_send=db.scalar(select(func.count()).select_from(_eligible_without_invitation(r).subquery())) or 0,
+        sent=by_status.get("envoyee", 0),
+        rejected=by_status.get("rejetee", 0),
+        errors=by_status.get("erreur", 0),
+        mail_enabled=get_settings().mail_enabled,
+    )
+
+
+def validate_list(db: Session, admin: AdminUser) -> None:
+    """Arrêt de la liste électorale par la CEEI (§4.5) : tous les étudiants moins les membres de la CEEI."""
+    election, _ = _context(db)
+    if election.list_validated_at is not None:
+        raise ActionError("deja_validee", 409)
+    eligible = registered_voters(db)
+    if eligible == 0:
+        raise ActionError("liste_vide", 422)
+    ceei = db.scalar(select(func.count()).select_from(Student).where(Student.is_ceei_member.is_(True))) or 0
+    who = name_of(admin)
+    election.list_validated_at, election.list_validated_by, election.list_validated_count = now(), who, eligible
+    log(db, who, "Validation de la liste électorale", f"{eligible} électeur(s) ; {ceei} membre(s) de la CEEI exclu(s).")
+    db.commit()
+
+
+def send_invitations_batch(db: Session, admin: AdminUser, mode: str = "nouvelles", batch: int = SEND_BATCH) -> SendBatchOut:
+    """Envoie un lot d'invitations pour le tour en cours ; l'écran rappelle tant qu'il en reste.
+
+    Le jeton en clair n'existe qu'au moment de l'envoi : il est créé, envoyé, puis seule son empreinte reste.
+    Si Gmail refuse la connexion, les jetons du lot sont supprimés pour que les électeurs restent « à envoyer ».
+    """
+    from app.config import get_settings
+    from app.mailer import MailNotConfigured, deliver_invitations
+
+    election, r = _context(db)
+    if election.list_validated_at is None:
+        raise ActionError("liste_non_validee", 409)
+    if round_status(r) not in ("a_venir", "ouvert", "suspendu"):
+        raise ActionError("non_disponible", 409)
+    if not get_settings().mail_enabled:
+        raise ActionError("envoi_impossible", 503)
+
+    issued: list[tuple[Student, str]] = []
+    if mode == "erreurs":
+        retry = db.execute(
+            select(VotingToken, Student)
+            .join(Student, Student.id == VotingToken.student_id)
+            .where(VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None), VotingToken.email_status == "erreur")
+            .order_by(Student.last_name, Student.first_names)
+            .limit(batch)
+        ).all()
+        for old, st in retry:
+            old.revoked_at = now()
+        db.flush()  # libère l'index « un seul jeton actif » avant d'insérer les nouveaux
+        for old, st in retry:
+            token = new_voting_token()
+            db.add(VotingToken(round_id=r.id, student_id=st.id, token_hash=hash_voting_token(token), reissue_count=old.reissue_count))
+            issued.append((st, token))
+    else:
+        students = db.scalars(_eligible_without_invitation(r).order_by(Student.last_name, Student.first_names).limit(batch)).all()
+        # Un éventuel lien jamais envoyé (CSV) est révoqué : seul le lien envoyé par e-mail restera valable.
+        for old in db.scalars(
+            select(VotingToken).where(
+                VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None), VotingToken.student_id.in_([st.id for st in students])
+            )
+        ):
+            old.revoked_at = now()
+        db.flush()
+        for st in students:
+            token = new_voting_token()
+            db.add(VotingToken(round_id=r.id, student_id=st.id, token_hash=hash_voting_token(token)))
+            issued.append((st, token))
+    try:
+        db.commit()
+    except IntegrityError:  # un autre envoi simultané a déjà traité ces électeurs : on recommencera au prochain appel
+        db.rollback()
+        issued = []
+
+    counts = {"envoyee": 0, "rejetee": 0, "erreur": 0}
+    if issued:
+        try:
+            counts = deliver_invitations(db, r, issued, election.title, pause_seconds=0.5)
+        except MailNotConfigured:
+            hashes = [hash_voting_token(t) for _, t in issued]
+            db.query(VotingToken).filter(VotingToken.token_hash.in_(hashes)).delete(synchronize_session=False)
+            db.commit()
+            raise ActionError("envoi_impossible", 503) from None
+        log(
+            db,
+            name_of(admin),
+            "Envoi des invitations" if mode == "nouvelles" else "Nouvel envoi des invitations en erreur",
+            f"Tour {r.number} : {counts['envoyee']} envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur.",
+        )
+        db.commit()
+    status = invitations_status(db)
+    return SendBatchOut(
+        sent=counts["envoyee"], rejected=counts["rejetee"], errors=counts["erreur"],
+        remaining=status.to_send if mode == "nouvelles" else status.errors,
+    )

@@ -188,6 +188,9 @@ def main(argv: list[str] | None = None) -> int:
             if not r:
                 print("Aucune élection : lancez d'abord init-election.", file=sys.stderr)
                 return 1
+            if election.list_validated_at is None:
+                print("La liste électorale n'est pas validée : validez-la d'abord dans l'espace CEEI (page Invitations).", file=sys.stderr)
+                return 1
             if args.envoyer and not get_settings().mail_enabled:
                 print("Envoi impossible : SMTP_HOST, SMTP_USER et SMTP_PASSWORD manquent dans .env.", file=sys.stderr)
                 return 1
