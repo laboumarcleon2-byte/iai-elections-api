@@ -1,5 +1,6 @@
 """Règles du scrutin : tour en cours, statut, candidatures, dépouillement (§7, §8, §11)."""
 
+import time
 from datetime import UTC, datetime
 
 from sqlalchemy import exists, func, or_, select
@@ -39,6 +40,17 @@ def _aware(dt: datetime) -> datetime:
 
 def current_election(db: Session) -> Election | None:
     return db.scalars(select(Election).order_by(Election.year.desc(), Election.created_at.desc())).first()
+
+
+def current_context(db: Session) -> tuple[Election | None, ElectionRound | None]:
+    """Élection en cours et son dernier tour, en UNE requête (chemin du vote)."""
+    row = db.execute(
+        select(Election, ElectionRound)
+        .outerjoin(ElectionRound, ElectionRound.election_id == Election.id)
+        .order_by(Election.year.desc(), Election.created_at.desc(), ElectionRound.number.desc().nulls_last())
+        .limit(1)
+    ).first()
+    return (row[0], row[1]) if row else (None, None)
 
 
 def rounds_of(db: Session, election: Election) -> list[ElectionRound]:
@@ -103,6 +115,25 @@ def candidate_out(c: Candidate) -> CandidateOut:
     )
 
 
+# Postes et candidats d'un tour, gardés en mémoire une fois le vote ouvert : à partir de là, candidatures,
+# retraits et postes sont verrouillés, donc ces données ne peuvent plus changer. Évite des requêtes à
+# chaque ouverture de bulletin quand des centaines d'étudiants votent en même temps.
+CONTENT_TTL = 60.0
+_content_cache: dict = {}
+
+
+def round_content(db: Session, r: ElectionRound) -> tuple[list[PositionOut], list[CandidateOut]]:
+    cacheable = round_status(r) != "a_venir"
+    hit = _content_cache.get(r.id) if cacheable else None
+    if hit and hit[0] > time.monotonic():
+        return hit[1], hit[2]
+    positions = [position_out(p) for p in round_positions(db, r)]
+    candidates = [candidate_out(c) for c in round_candidates(db, r)]
+    if cacheable:
+        _content_cache[r.id] = (time.monotonic() + CONTENT_TTL, positions, candidates)
+    return positions, candidates
+
+
 def public_election(db: Session, election: Election, r: ElectionRound) -> PublicElection:
     return PublicElection(
         election=ElectionOut(
@@ -112,8 +143,8 @@ def public_election(db: Session, election: Election, r: ElectionRound) -> Public
             year=election.year,
             round=RoundOut(number=r.number, opens_at=_aware(r.opens_at), closes_at=_aware(r.closes_at), status=round_status(r)),
         ),
-        positions=[position_out(p) for p in round_positions(db, r)],
-        candidates=[candidate_out(c) for c in round_candidates(db, r)],
+        positions=round_content(db, r)[0],
+        candidates=round_content(db, r)[1],
     )
 
 

@@ -47,7 +47,7 @@ def relance_invitations(db: Session = Depends(get_db), authorization: str | None
         try:
             res = ceei.send_invitations_batch(db, None, "erreurs", actor=ACTOR)
         except ceei.ActionError as exc:
-            return {"ok": False, "erreur": exc.code, **total}
+            return {"ok": exc.code == "limite_journaliere", "erreur": exc.code, **total}
         total["envoyees"] += res.sent
         total["rejetees"] += res.rejected
         total["erreurs"] += res.errors

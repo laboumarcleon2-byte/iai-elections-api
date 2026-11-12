@@ -154,8 +154,10 @@ def client_ip(request) -> str:
     return request.client.host if request.client else "inconnu"
 
 
-# §6.4 : 10 tentatives de jeton invalide par 15 minutes et par adresse IP.
-token_limiter = RateLimiter("jeton", 10, 15 * 60)
+# §6.4 : tentatives de lien invalide par adresse IP. Tout le campus peut sortir sur Internet par la MÊME
+# adresse IP : 10 essais (exemple du cahier) bloqueraient tous les étudiants après quelques liens mal copiés.
+# 50 par 15 minutes reste sans effet sur une attaque : un lien compte 256 bits, impossibles à deviner.
+token_limiter = RateLimiter("jeton", 50, 15 * 60)
 # Connexion administrateur : 10 essais de mot de passe par 15 minutes et par IP, 5 codes par étape.
 login_limiter = RateLimiter("connexion", 10, 15 * 60)
 totp_limiter = RateLimiter("code", 5, 10 * 60)

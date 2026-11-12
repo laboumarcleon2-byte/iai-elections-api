@@ -59,7 +59,7 @@ def test_bulletin_mal_forme_refuse(client, scrutin):
 
 
 def test_jeton_invalide_puis_limitation(client):
-    for _ in range(10):
+    for _ in range(50):
         assert client.post("/api/vote/session", json={"token": "faux"}).status_code == 401
     assert client.post("/api/vote/session", json={"token": "faux"}).status_code == 429
 
@@ -105,3 +105,25 @@ def test_resultats_publies_seulement_apres_publication(client, db, scrutin):
     votes = {c["candidateId"]: c["votes"] for c in president["candidates"]}
     assert votes == {str(scrutin["c1"].id): 2, str(scrutin["c2"].id): 0}
     assert president["blankVotes"] == 1
+
+
+def test_en_tetes_de_securite_et_de_cache(client, scrutin):
+    vote = client.post("/api/vote/session", json={"token": scrutin["tokens"]["afi@example.com"]})
+    assert vote.headers["Cache-Control"] == "no-store"  # jamais de bulletin ni de prénom en cache
+    assert vote.headers["X-Content-Type-Options"] == "nosniff" and vote.headers["X-Frame-Options"] == "DENY"
+    assert vote.headers["Server-Timing"].startswith("app;dur=")
+    public = client.get("/api/election")
+    assert "s-maxage=10" in public.headers["Cache-Control"]
+    assert client.get("/api/ceei/dashboard").headers["Cache-Control"] == "no-store"
+
+
+def test_garde_de_production():
+    import pytest
+
+    from app.config import Settings
+
+    with pytest.raises(RuntimeError, match="SESSION_SECRET"):
+        Settings(environment="production", database_url="postgresql://x/y", session_secret="court", cors_origins=["https://a.example"]).check_production()
+    with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
+        Settings(environment="production", database_url="postgresql://x/y", session_secret="s" * 40, cors_origins=["*"]).check_production()
+    Settings(environment="production", database_url="postgresql://x/y", session_secret="s" * 40, cors_origins=["https://a.example"]).check_production()

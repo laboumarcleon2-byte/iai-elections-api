@@ -179,6 +179,7 @@ class InvitationsStatusOut(CamelModel):
     rejected: int  # adresse refusée par le serveur de messagerie
     errors: int  # échec temporaire : peut être renvoyé
     mail_enabled: bool
+    daily_quota_left: int = 0  # invitations encore envoyables sur 24 h (limite Gmail)
 
 
 class SendBatchIn(CamelModel):

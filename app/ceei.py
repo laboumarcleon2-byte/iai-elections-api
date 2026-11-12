@@ -597,6 +597,16 @@ def _eligible_without_invitation(r: ElectionRound):
     return select(Student).where(Student.is_ceei_member.is_(False), Student.id.not_in(delivered))
 
 
+def daily_quota_left(db: Session) -> int:
+    """Invitations encore envoyables sur 24 h glissantes (limite du compte Gmail)."""
+    from datetime import timedelta
+
+    from app.config import get_settings
+
+    sent = db.scalar(select(func.count()).select_from(VotingToken).where(VotingToken.sent_at >= now() - timedelta(hours=24))) or 0
+    return max(0, get_settings().mail_daily_limit - sent)
+
+
 def invitations_status(db: Session) -> InvitationsStatusOut:
     from app.config import get_settings
 
@@ -616,6 +626,7 @@ def invitations_status(db: Session) -> InvitationsStatusOut:
         rejected=by_status.get("rejetee", 0),
         errors=by_status.get("erreur", 0),
         mail_enabled=get_settings().mail_enabled,
+        daily_quota_left=daily_quota_left(db),
     )
 
 
@@ -652,6 +663,10 @@ def send_invitations_batch(
         raise ActionError("non_disponible", 409)
     if not get_settings().mail_enabled:
         raise ActionError("envoi_impossible", 503)
+    quota = daily_quota_left(db)
+    if quota <= 0:
+        raise ActionError("limite_journaliere", 429)
+    batch = min(batch, quota)
 
     issued: list[tuple[Student, str]] = []
     if mode == "erreurs":
@@ -718,7 +733,9 @@ def send_invitations_batch(
 def election_finished(db: Session, election: Election) -> bool:
     """Tous les tours ont des résultats définitifs ou sont annulés, et aucun second tour n'est attendu."""
     rounds = rounds_of(db, election)
-    if not rounds or any(r.published_status != "definitif" and round_status(r) != "annule" for r in rounds):
+    if not rounds:
+        return True  # élection sans tour (incomplète) : rien à protéger, une nouvelle peut la remplacer
+    if any(r.published_status != "definitif" and round_status(r) != "annule" for r in rounds):
         return False
     return second_round_need(db, election) is None
 

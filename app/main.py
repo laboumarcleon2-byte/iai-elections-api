@@ -1,5 +1,7 @@
 """Point d'entrée de l'API IAI-Togo Élections."""
 
+import time
+
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +16,7 @@ from app.routers import ceei, ceei_auth, public, taches, vote
 from app.security import client_ip
 
 settings = get_settings()
+settings.check_production()
 
 app = FastAPI(
     title="IAI-Togo Élections — API",
@@ -45,6 +48,29 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     # Pas de renvoi des valeurs reçues (elles peuvent contenir un jeton ou un mot de passe).
     champs = [".".join(str(p) for p in e.get("loc", [])[1:]) for e in exc.errors()]
     return JSONResponse({"error": "requete_invalide", "detail": "requete_invalide", "champs": champs}, status_code=422)
+
+
+# Pages publiques (élection, résultats) : le CDN de Vercel garde la réponse 10 s, 1 000 visiteurs ne
+# déclenchent donc pas 1 000 requêtes. Jamais pour le vote, l'espace CEEI ni les tâches (données personnelles).
+PUBLIC_CACHE = ("/api/election", "/api/results")
+PRIVATE = ("/api/vote", "/api/ceei", "/api/taches")
+
+
+@app.middleware("http")
+async def headers(request: Request, call_next):
+    start = time.perf_counter()
+    response = await call_next(request)
+    # Temps passé dans l'API (sans le réseau) : mesuré par les simulations de charge.
+    response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - start) * 1000:.1f}"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    path = request.url.path
+    if path.startswith(PRIVATE):
+        response.headers["Cache-Control"] = "no-store"
+    elif path in PUBLIC_CACHE and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=0, s-maxage=10, stale-while-revalidate=20"
+    return response
 
 
 app.include_router(public.router)

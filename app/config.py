@@ -34,6 +34,9 @@ class Settings(BaseSettings):
         # Google affiche le mot de passe d'application par groupes de 4 (« abcd efgh … ») : on retire les espaces.
         return v.replace(" ", "").strip("\"'") if v else v
     mail_from: str = "CEEI IAI-Togo <noreply@example.com>"
+    # Gmail gratuit : environ 500 destinataires par 24 h, au-delà le compte est bloqué un jour (codes de
+    # connexion compris). Les invitations s'arrêtent à cette limite et reprennent le lendemain.
+    mail_daily_limit: int = 450
     # Clé des tâches planifiées (Vercel Cron l'envoie dans « Authorization: Bearer … »). Absente : tâches désactivées.
     cron_secret: str | None = None
     # Adresse du site, utilisée pour construire les liens d'invitation.
@@ -46,6 +49,20 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.environment == "production"
+
+    def check_production(self) -> None:
+        """Refuse de démarrer en production avec une configuration dangereuse."""
+        if not self.is_production:
+            return
+        problems = []
+        if self.session_secret == "a-changer-en-production" or len(self.session_secret) < 32:
+            problems.append("SESSION_SECRET absent ou trop court (32 caractères minimum)")
+        if any(o == "*" or o.startswith("http://") for o in self.cors_origins):
+            problems.append("CORS_ORIGINS doit lister des adresses https précises")
+        if self.database_url.startswith("sqlite"):
+            problems.append("DATABASE_URL pointe vers SQLite")
+        if problems:
+            raise RuntimeError("Configuration de production refusée : " + " ; ".join(problems))
 
     @property
     def sqlalchemy_url(self) -> str:

@@ -80,3 +80,13 @@ def test_parametres_modifiables_avant_ouverture(admin_client, db, scrutin):  # n
     # Après l'ouverture : plus de modification.
     set_phase(db, scrutin, "ouvert")
     assert admin_client.post("/api/ceei/election/settings", json=body).json()["error"] == "non_disponible"
+
+
+def test_election_sans_tour_remplacable(admin_client, db, scrutin):  # noqa: F811
+    # Élection laissée sans tour (incident) : elle ne bloque pas la création d'une nouvelle.
+    from app.models import ElectionRound
+
+    for r in db.scalars(select(ElectionRound)):
+        db.delete(r)
+    db.commit()
+    assert nouvelle(admin_client).status_code == 200

@@ -324,3 +324,15 @@ def test_tache_quotidienne_de_relance(client, admin_ceei, db, scrutin, smtp, mon
     assert admin_ceei.get("/api/ceei/invitations/status").json()["errors"] == 0
     journal = admin_ceei.get("/api/ceei/audit").json()[0]
     assert journal["actor"] == "Tâche automatique (relance quotidienne)"
+
+
+def test_limite_journaliere_gmail(admin_ceei, db, scrutin, smtp, monkeypatch):
+    monkeypatch.setenv("MAIL_DAILY_LIMIT", "2")
+    get_settings.cache_clear()
+    _sans_invitations(db)
+    admin_ceei.post("/api/ceei/electoral-list/validate", json={})
+    assert admin_ceei.get("/api/ceei/invitations/status").json()["dailyQuotaLeft"] == 2
+    res = admin_ceei.post("/api/ceei/invitations/send", json={}).json()
+    assert res["sent"] == 2 and res["remaining"] == 1  # arrêt à la limite, le reste attend
+    res = admin_ceei.post("/api/ceei/invitations/send", json={})
+    assert res.status_code == 429 and res.json()["error"] == "limite_journaliere"

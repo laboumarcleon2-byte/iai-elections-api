@@ -16,8 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.elections import current_election, current_round, public_election, round_candidates, round_positions, round_status
-from app.models import Ballot, BallotChoice, ElectionRound, Participation, Student, VotingToken
+from app.elections import current_context, public_election, round_content, round_status
+from app.models import Ballot, BallotChoice, Participation, Student, VotingToken
 from app.schemas import BallotIn, TokenIn, VoterOut, VoteSession
 from app.security import client_ip, hash_voting_token, token_limiter
 
@@ -32,40 +32,48 @@ def _fail(request: Request, db: Session, status: int, code: str):
     raise HTTPException(status, detail=code)
 
 
-def _check(request: Request, db: Session, token: str, lock: bool = False) -> tuple[ElectionRound, VotingToken, Student]:
-    query = select(VotingToken).where(VotingToken.token_hash == hash_voting_token(token))
+def _check(request: Request, db: Session, token: str, lock: bool = False):
+    """Jeton, étudiant et participation en UNE requête, puis le tour en cours en une autre."""
+    query = (
+        select(VotingToken, Student, Participation.student_id)
+        .join(Student, Student.id == VotingToken.student_id)
+        .outerjoin(
+            Participation,
+            (Participation.round_id == VotingToken.round_id) & (Participation.student_id == VotingToken.student_id),
+        )
+        .where(VotingToken.token_hash == hash_voting_token(token))
+    )
     if lock and db.bind and db.bind.dialect.name == "postgresql":
-        query = query.with_for_update()  # sérialise deux envois simultanés du même jeton
-    vt = db.scalar(query)
-    election = current_election(db)
-    r = current_round(db, election) if election else None
-    if vt is None or vt.revoked_at is not None or r is None or vt.round_id != r.id:
+        query = query.with_for_update(of=VotingToken)  # sérialise deux envois simultanés du même jeton
+    row = db.execute(query).first()
+    election, r = current_context(db)
+    if row is None or r is None or row[0].revoked_at is not None or row[0].round_id != r.id:
         _fail(request, db, 401, "jeton_invalide")
-    if db.get(Participation, (r.id, vt.student_id)) is not None:
+    vt, student, voted = row
+    if voted is not None:
         _fail(request, db, 409, "deja_vote")
     if round_status(r) != "ouvert":
         _fail(request, db, 423, "scrutin_ferme")
-    student = db.get(Student, vt.student_id)
-    if student is None or student.is_ceei_member:
+    if student.is_ceei_member:
         _fail(request, db, 401, "jeton_invalide")
-    return r, vt, student
+    return election, r, vt, student
 
 
 @router.post("/session", response_model=VoteSession, response_model_by_alias=True)
 def session(body: TokenIn, request: Request, db: Session = Depends(get_db)):
-    r, _vt, student = _check(request, db, body.token)
-    election = current_election(db)
+    election, r, _vt, student = _check(request, db, body.token)
     data = public_election(db, election, r)
     return VoteSession(**data.model_dump(), voter=VoterOut(first_name=student.first_names.split(" ")[0]))
 
 
 @router.post("/ballot", status_code=201)
 def ballot(body: BallotIn, request: Request, db: Session = Depends(get_db)):
-    r, vt, _student = _check(request, db, body.token, lock=True)
+    _election, r, vt, _student = _check(request, db, body.token, lock=True)
 
     # Un choix (candidat qualifié ou blanc) pour chaque poste du tour, et rien d'autre.
-    positions = {p.id for p in round_positions(db, r)}
-    allowed = {(c.position_id, str(c.id)) for c in round_candidates(db, r)}
+    positions_out, candidates_out = round_content(db, r)
+    positions = {p.id for p in positions_out}
+    allowed = {(c.position_id, c.id) for c in candidates_out}
     by_position = {c.position_id: c.candidate_id for c in body.choices}
     valid = (
         len(body.choices) == len(positions)
