@@ -52,6 +52,7 @@ from app.schemas_ceei import (
     CandidateIn,
     DashboardOut,
     ElectionAdminOut,
+    GroupTurnoutOut,
     InvitationRowOut,
     PublishedOut,
     RoundDetailOut,
@@ -106,7 +107,29 @@ def dashboard(db: Session) -> DashboardOut:
         voted=voted,
         not_voted=eligible - voted,
         ceei_members_excluded=ceei,
+        by_group=turnout_by_group(db, r),
     )
+
+
+def turnout_by_group(db: Session, r: ElectionRound) -> list[GroupTurnoutOut]:
+    """Participation par filière et niveau, dans l'ordre du référentiel (TC L1, TC L2, GLSI L3, ASR L3).
+
+    Seul le registre de participation est lu, jamais l'urne : les scores, eux, ne sont jamais ventilés (§10.2).
+    """
+    from app.referentiel import FILIERES
+
+    voted_ids = select(Participation.student_id).where(Participation.round_id == r.id)
+    rows = db.execute(
+        select(Student.filiere, Student.niveau, func.count(), func.count().filter(Student.id.in_(voted_ids)))
+        .where(Student.is_ceei_member.is_(False))
+        .group_by(Student.filiere, Student.niveau)
+    ).all()
+    found = {(f, n): (e, v) for f, n, e, v in rows}
+    return [
+        GroupTurnoutOut(filiere=f, niveau=n, eligible=found.get((f, n), (0, 0))[0], voted=found.get((f, n), (0, 0))[1])
+        for f, spec in FILIERES.items()
+        for n in spec["niveaux"]
+    ]
 
 
 def invitations(db: Session) -> list[InvitationRowOut]:

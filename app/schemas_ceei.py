@@ -8,6 +8,15 @@ from pydantic import Field
 from app.schemas import CamelModel, CandidateOut, PositionOut, PositionResult, RoundStatus
 
 
+class GroupTurnoutOut(CamelModel):
+    """Participation d'une filière à un niveau (jamais les choix : seulement qui a voté, en nombre)."""
+
+    filiere: str
+    niveau: str
+    eligible: int
+    voted: int
+
+
 class DashboardOut(CamelModel):
     eligible: int
     invitations_sent: int
@@ -15,6 +24,7 @@ class DashboardOut(CamelModel):
     voted: int
     not_voted: int
     ceei_members_excluded: int
+    by_group: list[GroupTurnoutOut] = []
 
 
 class ScoresOut(CamelModel):

@@ -55,7 +55,7 @@ def test_permission_manquante(admin_client, db):
 def test_tableau_de_bord_et_invitations(admin_client, scrutin):
     voter(admin_client, scrutin, "kossi@example.com")
     d = admin_client.get("/api/ceei/dashboard").json()
-    assert d == {"eligible": 3, "invitationsSent": 0, "invitationIssues": 0, "voted": 1, "notVoted": 2, "ceeiMembersExcluded": 1}
+    assert {k: v for k, v in d.items() if k != "byGroup"} == {"eligible": 3, "invitationsSent": 0, "invitationIssues": 0, "voted": 1, "notVoted": 2, "ceeiMembersExcluded": 1}
     rows = admin_client.get("/api/ceei/invitations").json()
     assert {r["email"]: r["hasVoted"] for r in rows} == {"kossi@example.com": True, "afi@example.com": False, "yao@example.com": False}
     assert set(rows[0]) == {"studentId", "lastName", "firstNames", "email", "filiere", "niveau", "emailStatus", "sentAt", "reissues", "hasVoted"}
@@ -331,3 +331,11 @@ def test_annulation_impossible_apres_publication(admin_client, db, scrutin):
     set_phase(db, scrutin, "cloture")
     assert admin_client.post("/api/ceei/approve", json={"action": "publier_resultats"}).status_code == 200
     assert incident(admin_client, "annuler").json()["error"] == "non_disponible"
+
+
+def test_participation_par_filiere_et_niveau(admin_client, db, scrutin):
+    voter(admin_client, scrutin, "kossi@example.com")  # GLSI L3
+    groupes = {(g["filiere"], g["niveau"]): (g["eligible"], g["voted"]) for g in admin_client.get("/api/ceei/dashboard").json()["byGroup"]}
+    # Ordre et groupes du référentiel ; le membre de la CEEI (TC L2) n'est pas compté.
+    assert list(groupes) == [("TC", "Licence 1"), ("TC", "Licence 2"), ("GLSI", "Licence 3"), ("ASR", "Licence 3")]
+    assert groupes == {("TC", "Licence 1"): (1, 0), ("TC", "Licence 2"): (0, 0), ("GLSI", "Licence 3"): (1, 1), ("ASR", "Licence 3"): (1, 0)}
