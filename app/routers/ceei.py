@@ -19,6 +19,7 @@ from app.schemas_ceei import (
     CandidateIn,
     DashboardOut,
     ElectionAdminOut,
+    IncidentIn,
     InvitationRowOut,
     ReissueIn,
     RoundResultsOut,
@@ -108,4 +109,11 @@ def results(tour: int | None = None, db: Session = Depends(get_db), _: AdminUser
 @router.post("/approve", dependencies=[Depends(csrf_guard)])
 def approve(body: ApproveIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("resultats"))):
     run(ceei.confirm, db, admin, body.action, body.opens_at, body.closes_at)
+    return {"ok": True}
+
+
+@router.post("/incident", dependencies=[Depends(csrf_guard)])
+def incident(body: IncidentIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("election"))):
+    """Suspension, reprise ou prolongation du scrutin (§7.5)."""
+    run(ceei.incident, db, admin, body.action, body.reason, body.compensate, body.closes_at)
     return {"ok": True}

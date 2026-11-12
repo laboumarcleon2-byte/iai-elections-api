@@ -186,3 +186,63 @@ def test_second_tour_complet(admin_client, db, scrutin):
     t1 = admin_client.get("/api/ceei/results?tour=1").json()
     assert t1["voters"] == 2 and t1["secondRoundPositionIds"] == ["president"]
     assert admin_client.get("/api/ceei/results?tour=2").json()["voters"] == 1
+
+
+# ---------------------------------------------------------------- Incidents (§7.5)
+
+
+def incident(c, action, **kw):
+    return c.post("/api/ceei/incident", json={"action": action, "reason": "Panne du serveur d'e-mails", **kw})
+
+
+def test_suspension_bloque_le_vote_et_reprise_compense(admin_client, db, scrutin):
+    voter(admin_client, scrutin, "kossi@example.com")
+    r = scrutin["round"]
+    cloture = r.closes_at
+    assert incident(admin_client, "suspendre").status_code == 200
+    assert admin_client.get("/api/election").json()["election"]["round"]["status"] == "suspendu"
+    assert admin_client.get("/api/ceei/election").json()["suspendedAt"]
+    res = admin_client.post("/api/vote/ballot", json={"token": scrutin["tokens"]["afi@example.com"], "choices": bulletin(scrutin)})
+    assert res.status_code == 423  # scrutin non ouvert
+    assert incident(admin_client, "suspendre").status_code == 409  # déjà suspendu
+
+    # Interruption de 2 heures, puis reprise avec compensation.
+    r.suspended_at = r.suspended_at - timedelta(hours=2)
+    db.commit()
+    assert incident(admin_client, "reprendre").status_code == 200
+    db.refresh(r)
+    assert r.phase_override is None and r.suspended_at is None
+    assert abs((r.closes_at.replace(tzinfo=UTC) - cloture.replace(tzinfo=UTC)) - timedelta(hours=2)) < timedelta(minutes=1)
+    voter(admin_client, scrutin, "afi@example.com")  # le vote reprend, le bulletin déjà déposé est conservé
+    assert admin_client.get("/api/ceei/dashboard").status_code == 200
+    actions = [e["action"] for e in admin_client.get("/api/ceei/audit").json()]
+    assert "Suspension du scrutin" in actions and "Reprise du scrutin" in actions
+
+
+def test_reprise_sans_compensation(admin_client, db, scrutin):
+    cloture = scrutin["round"].closes_at
+    incident(admin_client, "suspendre")
+    assert incident(admin_client, "reprendre", compensate=False).status_code == 200
+    db.refresh(scrutin["round"])
+    assert scrutin["round"].closes_at == cloture
+
+
+def test_prolongation(admin_client, db, scrutin):
+    r = scrutin["round"]
+    avant = r.closes_at.replace(tzinfo=UTC)
+    assert incident(admin_client, "prolonger").status_code == 422
+    assert incident(admin_client, "prolonger", closesAt=(avant - timedelta(hours=1)).isoformat()).status_code == 422
+    nouvelle = avant + timedelta(hours=3)
+    assert incident(admin_client, "prolonger", closesAt=nouvelle.isoformat()).status_code == 200
+    assert admin_client.get("/api/election").json()["election"]["round"]["closesAt"].startswith(nouvelle.strftime("%Y-%m-%dT%H:%M"))
+    set_phase(db, scrutin, "cloture")
+    assert incident(admin_client, "prolonger", closesAt=(nouvelle + timedelta(hours=1)).isoformat()).status_code == 409
+
+
+def test_incident_motif_obligatoire_et_permission(admin_client, db, scrutin):
+    assert admin_client.post("/api/ceei/incident", json={"action": "suspendre", "reason": ""}).status_code == 422
+    assert incident(admin_client, "reprendre").status_code == 409  # rien à reprendre
+    a = db.scalars(select(AdminUser)).one()
+    a.permissions = ["resultats"]
+    db.commit()
+    assert incident(admin_client, "suspendre").status_code == 403

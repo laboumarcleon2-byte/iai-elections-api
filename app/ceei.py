@@ -301,7 +301,57 @@ def election_admin(db: Session) -> ElectionAdminOut:
         positions=[position_out(p) for p in db.scalars(select(Position).order_by(Position.sort_order))],
         candidates=[AdminCandidateOut(**candidate_out(c).model_dump(), withdrawn=c.withdrawn) for c in candidates],
         editable=candidacies_editable(db),
+        suspended_at=_aware(rounds[-1].suspended_at) if rounds and rounds[-1].suspended_at else None,
     )
+
+
+# ---------------------------------------------------------------- Incidents pendant le scrutin (§7.5)
+
+
+def _duree(d: timedelta) -> str:
+    minutes = max(1, round(d.total_seconds() / 60))
+    h, m = divmod(minutes, 60)
+    return f"{h} h {m:02d}" if h else f"{m} min"
+
+
+def incident(db: Session, admin: AdminUser, action: str, reason: str, compensate: bool = True, closes_at: datetime | None = None) -> None:
+    """Suspension, reprise ou prolongation du tour en cours, motivée et inscrite au journal.
+
+    Les bulletins déjà déposés ne sont jamais touchés : seules les heures et l'état du tour changent.
+    """
+    _, r = _context(db)
+    who = name_of(admin)
+    status = round_status(r)
+    at = now()
+    reason = reason.strip().rstrip(".") + "."
+    if action == "suspendre":
+        if status != "ouvert":
+            raise ActionError("non_disponible")
+        r.phase_override, r.suspended_at = "suspendu", at
+        log(db, who, "Suspension du scrutin", f"Tour {r.number} suspendu. Motif : {reason}")
+    elif action == "reprendre":
+        if status != "suspendu":
+            raise ActionError("non_disponible")
+        pause = at - _aware(r.suspended_at) if r.suspended_at else timedelta(0)
+        r.phase_override, r.suspended_at = None, None
+        detail = f"Tour {r.number} repris après {_duree(pause)} d'interruption. Motif : {reason}"
+        if compensate and pause > timedelta(0):
+            r.closes_at = _aware(r.closes_at) + pause
+            detail += f" Clôture reportée au {_aware(r.closes_at):%d/%m/%Y à %H:%M} (durée équivalente à l'interruption)."
+        elif at >= _aware(r.closes_at):
+            detail += " L'heure de clôture étant dépassée, le scrutin est clôturé."
+        log(db, who, "Reprise du scrutin", detail)
+    elif action == "prolonger":
+        if status not in ("ouvert", "suspendu"):
+            raise ActionError("non_disponible")
+        if closes_at is None or _aware(closes_at) <= max(_aware(r.closes_at), at):
+            raise ActionError("dates_invalides", 422)
+        old = _aware(r.closes_at)
+        r.closes_at = _aware(closes_at)
+        log(db, who, "Prolongation du scrutin", f"Tour {r.number} : clôture reportée du {old:%d/%m/%Y %H:%M} au {r.closes_at:%d/%m/%Y %H:%M}. Motif : {reason}")
+    else:
+        raise ActionError("action_inconnue", 422)
+    db.commit()
 
 
 # ---------------------------------------------------------------- Résultats, publication, second tour (§8, §11)

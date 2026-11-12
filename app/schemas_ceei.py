@@ -67,6 +67,8 @@ class ElectionAdminOut(CamelModel):
     positions: list[PositionOut]
     candidates: list[AdminCandidateOut]
     editable: bool
+    # Début de la suspension en cours du tour actuel (§7.5), sinon None.
+    suspended_at: datetime | None = None
 
 
 class PublishedOut(CamelModel):
@@ -123,6 +125,17 @@ class CandidateIn(CamelModel):
     programme: list[str] = Field(default_factory=list, max_length=20)
     # Absent : photo inchangée ; null : photo retirée ; texte : nouvelle photo (data URL).
     photo_url: str | None = Field(default="__inchangee__", max_length=300_000)
+
+
+class IncidentIn(CamelModel):
+    """Suspension, reprise ou prolongation du scrutin (§7.5), toujours motivée."""
+
+    action: Literal["suspendre", "reprendre", "prolonger"]
+    reason: str = Field(min_length=5, max_length=500)
+    # reprendre : prolonger la clôture d'une durée égale à l'interruption.
+    compensate: bool = True
+    # prolonger : nouvelle heure de clôture.
+    closes_at: datetime | None = None
 
 
 class WithdrawIn(CamelModel):

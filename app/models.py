@@ -117,6 +117,7 @@ class ElectionRound(TimestampMixin, Base):
     closes_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Suspension / clôture anticipée décidées par la CEEI (§7.5) ; sinon : selon les dates.
     phase_override: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_status: Mapped[str | None] = mapped_column(String(16), nullable=True)  # provisoire | definitif
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
