@@ -10,6 +10,7 @@ Les heures sont celles du Togo (UTC+0).
 import argparse
 import csv
 import getpass
+import secrets
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -112,6 +113,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--email", required=True)
     p.add_argument("--prenom", required=True)
     p.add_argument("--nom", required=True)
+    p.add_argument(
+        "--generer-mot-de-passe",
+        action="store_true",
+        help="génère un mot de passe solide et l'affiche une seule fois (au lieu de le demander au clavier)",
+    )
 
     p = sub.add_parser("invitations", help="génère les jetons du tour en cours (liens écrits dans un CSV local)")
     p.add_argument("--sortie", type=Path, default=Path("rapports/liens-invitation.csv"))
@@ -123,20 +129,25 @@ def main(argv: list[str] | None = None) -> int:
             e = init_election(db, args.annee, parse_local(args.ouverture), parse_local(args.cloture), args.titre)
             print(f"Élection prête : {e.title} (tour 1). {len(POSTES)} postes.")
         elif args.cmd == "creer-admin":
-            pw = getpass.getpass("Mot de passe (12 caractères minimum, non affiché) : ")
-            if pw != getpass.getpass("Confirmez le mot de passe : "):
-                print("Les deux saisies diffèrent.", file=sys.stderr)
-                return 1
+            if args.generer_mot_de_passe:
+                pw = secrets.token_urlsafe(15)  # 20 caractères aléatoires
+            else:
+                pw = getpass.getpass("Mot de passe (12 caractères minimum, non affiché) : ")
+                if pw != getpass.getpass("Confirmez le mot de passe : "):
+                    print("Les deux saisies diffèrent.", file=sys.stderr)
+                    return 1
             try:
                 admin, secret = create_admin(db, args.email, pw, args.prenom, args.nom)
             except ValueError as exc:
                 print(exc, file=sys.stderr)
                 return 1
+            if args.generer_mot_de_passe:
+                print(f"\nMot de passe généré (notez-le dans un gestionnaire de mots de passe) : {pw}")
             print("\nCompte créé. Ajoutez-le MAINTENANT dans votre application d'authentification")
             print("(Google Authenticator, Aegis, Microsoft Authenticator…) :")
             print(f"  Lien à ouvrir ou à transformer en QR code : {totp_uri(secret, admin.email)}")
             print(f"  Ou clé à saisir à la main : {secret}")
-            print("Cette clé ne sera plus jamais affichée.")
+            print("Le mot de passe et cette clé ne seront plus jamais affichés. Fermez ensuite ce terminal.")
         elif args.cmd == "invitations":
             election = current_election(db)
             r = current_round(db, election) if election else None
