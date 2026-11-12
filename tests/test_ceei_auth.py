@@ -81,3 +81,17 @@ def test_limitation_des_tentatives_de_mot_de_passe(client, admin):
     for _ in range(10):
         client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "faux"})
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP}).status_code == 429
+
+
+def test_changement_de_mot_de_passe(client, db):
+    import pyotp
+
+    from app.manage import change_password, create_admin
+
+    _, secret = create_admin(db, "admin@ceei.example", "ancien-mot-de-passe-2027", "A", "B")
+    with pytest.raises(ValueError):
+        change_password(db, "admin@ceei.example", "court")
+    change_password(db, "Admin@ceei.example", "nouveau-mot-de-passe-2027")
+    assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "ancien-mot-de-passe-2027"}).status_code == 401
+    assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "nouveau-mot-de-passe-2027"}).status_code == 200
+    assert client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()}).status_code == 200

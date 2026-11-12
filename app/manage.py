@@ -84,6 +84,19 @@ def create_admin(db: Session, email: str, password: str, first_name: str, last_n
     return admin, secret
 
 
+def change_password(db: Session, email: str, password: str) -> AdminUser:
+    """Remplace le mot de passe d'un compte administrateur (la double authentification est conservée)."""
+    if len(password) < 12:
+        raise ValueError("Le mot de passe doit contenir au moins 12 caractères.")
+    admin = db.scalar(select(AdminUser).where(AdminUser.email == email.lower()))
+    if admin is None:
+        raise ValueError("Aucun compte administrateur avec cette adresse.")
+    admin.password_hash = hash_password(password)
+    db.add(AuditLog(actor="Administrateur technique", action="Changement du mot de passe administrateur", detail=email.lower()))
+    db.commit()
+    return admin
+
+
 def generate_invitations(db: Session, round_: ElectionRound) -> list[tuple[Student, str]]:
     """Crée un jeton pour chaque électeur éligible qui n'en a pas encore pour ce tour.
 
@@ -121,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
         help="génère un mot de passe solide et l'affiche une seule fois (au lieu de le demander au clavier)",
     )
 
+    p = sub.add_parser("changer-mot-de-passe", help="change le mot de passe d'un compte administrateur (saisi au clavier, non affiché)")
+    p.add_argument("--email", required=True)
+
     p = sub.add_parser("invitations", help="génère les jetons du tour en cours et les envoie par e-mail (ou les écrit dans un CSV local)")
     p.add_argument("--envoyer", action="store_true", help="envoie les invitations par e-mail (sinon : liens écrits dans un CSV local)")
     p.add_argument("--sortie", type=Path, default=Path("rapports/liens-invitation.csv"))
@@ -154,6 +170,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  Lien à ouvrir ou à transformer en QR code : {totp_uri(secret, admin.email)}")
             print(f"  Ou clé à saisir à la main : {secret}")
             print("Le mot de passe et cette clé ne seront plus jamais affichés. Fermez ensuite ce terminal.")
+        elif args.cmd == "changer-mot-de-passe":
+            if sys.stdin.isatty():
+                pw = getpass.getpass("Nouveau mot de passe (12 caractères minimum, non affiché) : ")
+                if pw != getpass.getpass("Confirmez le mot de passe : "):
+                    print("Les deux saisies diffèrent.", file=sys.stderr)
+                    return 1
+            else:  # mot de passe transmis par un tube (jamais en argument : il resterait visible)
+                pw = sys.stdin.readline().rstrip("\r\n")
+            try:
+                change_password(db, args.email, pw)
+            except ValueError as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            print("Mot de passe changé. La double authentification est inchangée.")
         elif args.cmd == "invitations":
             election = current_election(db)
             r = current_round(db, election) if election else None
