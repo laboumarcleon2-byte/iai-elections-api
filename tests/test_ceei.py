@@ -308,3 +308,26 @@ def test_dates_permission_election(admin_client, db, scrutin):
     debut = datetime.now(UTC) + timedelta(days=10)
     body = {"opensAt": debut.isoformat(), "closesAt": (debut + timedelta(days=1)).isoformat()}
     assert admin_client.post("/api/ceei/schedule", json=body).status_code == 403
+
+
+def test_annulation_du_tour(admin_client, db, scrutin):
+    from app.models import Ballot
+
+    voter(admin_client, scrutin, "kossi@example.com")
+    assert admin_client.post("/api/ceei/incident", json={"action": "annuler", "reason": "Fraude"}).status_code == 200
+    assert admin_client.get("/api/election").json()["election"]["round"]["status"] == "annule"
+    # Plus de vote, plus d'envoi, plus de publication ; le bulletin déposé est conservé.
+    res = admin_client.post("/api/vote/ballot", json={"token": scrutin["tokens"]["afi@example.com"], "choices": bulletin(scrutin)})
+    assert res.status_code == 423
+    assert db.query(Ballot).count() == 1
+    assert admin_client.post("/api/ceei/approve", json={"action": "publier_resultats"}).status_code == 409
+    for action in ("annuler", "suspendre", "reprendre"):
+        assert incident(admin_client, action).status_code == 409
+    journal = admin_client.get("/api/ceei/audit").json()[0]
+    assert journal["action"] == "Annulation du tour" and "1 bulletin(s)" in journal["detail"]
+
+
+def test_annulation_impossible_apres_publication(admin_client, db, scrutin):
+    set_phase(db, scrutin, "cloture")
+    assert admin_client.post("/api/ceei/approve", json={"action": "publier_resultats"}).status_code == 200
+    assert incident(admin_client, "annuler").json()["error"] == "non_disponible"

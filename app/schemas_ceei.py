@@ -180,7 +180,7 @@ class SendBatchOut(CamelModel):
 class IncidentIn(CamelModel):
     """Suspension, reprise ou prolongation du scrutin (§7.5), toujours motivée."""
 
-    action: Literal["suspendre", "reprendre", "prolonger"]
+    action: Literal["suspendre", "reprendre", "prolonger", "annuler"]
     reason: str = Field(min_length=5, max_length=500)
     # reprendre : prolonger la clôture d'une durée égale à l'interruption.
     compensate: bool = True

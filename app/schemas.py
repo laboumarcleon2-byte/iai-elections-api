@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
-RoundStatus = Literal["a_venir", "ouvert", "suspendu", "cloture", "resultats_publies"]
+RoundStatus = Literal["a_venir", "ouvert", "suspendu", "cloture", "resultats_publies", "annule"]
 
 
 class CamelModel(BaseModel):

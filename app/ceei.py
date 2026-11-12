@@ -31,6 +31,7 @@ from app.elections import (
 from app.models import (
     AdminUser,
     AuditLog,
+    Ballot,
     Candidate,
     Election,
     ElectionRound,
@@ -419,6 +420,14 @@ def incident(db: Session, admin: AdminUser, action: str, reason: str, compensate
         elif at >= _aware(r.closes_at):
             detail += " L'heure de clôture étant dépassée, le scrutin est clôturé."
         log(db, who, "Reprise du scrutin", detail)
+    elif action == "annuler":
+        # Cas les plus graves (§7.5) : le tour est clos définitivement, sans publication possible.
+        # Les bulletins déjà déposés restent conservés et ne sont jamais modifiés.
+        if status not in ("a_venir", "ouvert", "suspendu", "cloture"):
+            raise ActionError("non_disponible")
+        ballots = db.scalar(select(func.count()).select_from(Ballot).where(Ballot.round_id == r.id)) or 0
+        r.phase_override, r.suspended_at = "annule", None
+        log(db, who, "Annulation du tour", f"Tour {r.number} annulé. Motif : {reason} {ballots} bulletin(s) déjà déposé(s), conservé(s) sans modification.")
     elif action == "prolonger":
         if status not in ("ouvert", "suspendu"):
             raise ActionError("non_disponible")
