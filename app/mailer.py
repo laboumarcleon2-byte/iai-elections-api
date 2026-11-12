@@ -117,7 +117,14 @@ def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> li
     context = ssl.create_default_context()
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as smtp:  # type: ignore[arg-type]
         smtp.starttls(context=context)
-        smtp.login(settings.smtp_user, settings.smtp_password)  # type: ignore[arg-type]
+        try:
+            smtp.login(settings.smtp_user, settings.smtp_password)  # type: ignore[arg-type]
+        except (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected) as exc:
+            # Gmail coupe parfois la connexion au lieu de répondre 535 quand le mot de passe est refusé.
+            raise MailNotConfigured(
+                "Gmail refuse l'identifiant ou le mot de passe d'application (SMTP_USER / SMTP_PASSWORD dans .env). "
+                "Vérifiez la validation en deux étapes du compte et créez un nouveau mot de passe d'application."
+            ) from exc
         for i, msg in enumerate(messages):
             if i and pause_seconds:
                 time.sleep(pause_seconds)

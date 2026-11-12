@@ -163,6 +163,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.envoyer and not get_settings().mail_enabled:
                 print("Envoi impossible : SMTP_HOST, SMTP_USER et SMTP_PASSWORD manquent dans .env.", file=sys.stderr)
                 return 1
+            if args.envoyer:
+                try:
+                    send_all([], pause_seconds=0)  # se connecte et s'authentifie AVANT de créer les jetons
+                except MailNotConfigured as exc:
+                    print(f"{exc}\nAucun jeton n'a été créé.", file=sys.stderr)
+                    return 1
             issued = generate_invitations(db, r)
             if args.envoyer:
                 counts = deliver_invitations(db, r, issued, election.title)
