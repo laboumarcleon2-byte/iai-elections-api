@@ -255,3 +255,21 @@ class ScoreSnapshot(Base):
     bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     ballots_counted: Mapped[int] = mapped_column(Integer)
     data: Mapped[list] = mapped_column(JSON)
+
+
+class RateLimitHit(Base):
+    """Tentative comptée par la limitation anti-abus (§6.4, §16).
+
+    En base et non en mémoire : sur Vercel, plusieurs instances de l'API tournent en parallèle et
+    doivent partager les mêmes compteurs. La clé (adresse IP, cookie de connexion…) n'est stockée
+    qu'à l'état d'empreinte. Les tentatives de plus d'un jour sont effacées au fil de l'eau.
+    Aucun lien avec les bulletins : seuls les échecs de jeton sont comptés côté vote.
+    """
+
+    __tablename__ = "rate_limit_hits"
+    __table_args__ = (Index("ix_rate_limit_lookup", "bucket", "key_hash", "at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    bucket: Mapped[str] = mapped_column(String(16))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

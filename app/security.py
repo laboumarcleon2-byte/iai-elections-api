@@ -11,9 +11,7 @@ import base64
 import hashlib
 import hmac
 import secrets
-import threading
 import time
-from collections import defaultdict, deque
 
 import pyotp
 from argon2 import PasswordHasher
@@ -116,33 +114,48 @@ def verify_signed(token: str | None, kind: str) -> str | None:
 
 
 class RateLimiter:
-    """Fenêtre glissante en mémoire. Suffit pour un seul serveur ; à déplacer dans Redis si l'API est répliquée."""
+    """Fenêtre glissante partagée par toutes les instances de l'API (compteurs en base)."""
 
-    def __init__(self, max_attempts: int, window_seconds: int):
+    def __init__(self, bucket: str, max_attempts: int, window_seconds: int):
+        self.bucket = bucket
         self.max_attempts = max_attempts
         self.window = window_seconds
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
-        self._lock = threading.Lock()
 
-    def hit(self, key: str) -> bool:
+    def hit(self, db, key: str) -> bool:
         """Enregistre une tentative ; renvoie False si la limite est dépassée."""
-        now = time.monotonic()
-        with self._lock:
-            hits = self._hits[key]
-            while hits and hits[0] <= now - self.window:
-                hits.popleft()
-            if len(hits) >= self.max_attempts:
-                return False
-            hits.append(now)
-            return True
+        from datetime import UTC, datetime, timedelta
 
-    def reset(self) -> None:
-        with self._lock:
-            self._hits.clear()
+        from sqlalchemy import delete, func, select
+
+        from app.models import RateLimitHit
+
+        now = datetime.now(UTC)
+        key_hash = hashlib.sha256(f"{self.bucket}:{key}".encode()).hexdigest()
+        recent = db.scalar(
+            select(func.count())
+            .select_from(RateLimitHit)
+            .where(RateLimitHit.bucket == self.bucket, RateLimitHit.key_hash == key_hash, RateLimitHit.at > now - timedelta(seconds=self.window))
+        )
+        if recent >= self.max_attempts:
+            return False
+        db.add(RateLimitHit(bucket=self.bucket, key_hash=key_hash, at=now))
+        db.execute(delete(RateLimitHit).where(RateLimitHit.at < now - timedelta(days=1)))
+        db.commit()
+        return True
+
+
+def client_ip(request) -> str:
+    """Adresse IP du visiteur. Derrière Vercel et le relais Next.js, request.client est l'adresse du
+    relais (la même pour tous) : on lit les en-têtes posés par la plateforme, qu'elle réécrit elle-même."""
+    for header in ("x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"):
+        value = request.headers.get(header)
+        if value:
+            return value.split(",")[0].strip()
+    return request.client.host if request.client else "inconnu"
 
 
 # §6.4 : 10 tentatives de jeton invalide par 15 minutes et par adresse IP.
-token_limiter = RateLimiter(10, 15 * 60)
-# Connexion administrateur : 10 essais de mot de passe par 15 minutes et par IP, 5 codes 2FA par étape.
-login_limiter = RateLimiter(10, 15 * 60)
-totp_limiter = RateLimiter(5, 5 * 60)
+token_limiter = RateLimiter("jeton", 10, 15 * 60)
+# Connexion administrateur : 10 essais de mot de passe par 15 minutes et par IP, 5 codes par étape.
+login_limiter = RateLimiter("connexion", 10, 15 * 60)
+totp_limiter = RateLimiter("code", 5, 10 * 60)

@@ -118,3 +118,23 @@ def test_changement_de_mot_de_passe(client, db):
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "ancien-mot-de-passe-2027"}).status_code == 401
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "nouveau-mot-de-passe-2027"}).status_code == 200
     assert client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]}).status_code == 200
+
+
+def test_limitation_par_ip_reelle_derriere_le_relais(client, admin):
+    # Derrière Vercel / Next.js, chaque visiteur est identifié par l'en-tête posé par la plateforme :
+    # les échecs d'un visiteur ne bloquent pas les autres.
+    for _ in range(10):
+        client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "faux"}, headers={"x-real-ip": "203.0.113.1"})
+    bloque = client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP}, headers={"x-real-ip": "203.0.113.1"})
+    autre = client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP}, headers={"x-real-ip": "203.0.113.2"})
+    assert bloque.status_code == 429 and autre.status_code == 200
+
+
+def test_compteurs_partages_et_empreintes(db):
+    from app.models import RateLimitHit
+    from app.security import RateLimiter
+
+    lim = RateLimiter("essai", 2, 60)
+    assert lim.hit(db, "198.51.100.7") and lim.hit(db, "198.51.100.7")
+    assert not RateLimiter("essai", 2, 60).hit(db, "198.51.100.7")  # autre « instance », même base
+    assert all("198.51.100.7" not in h.key_hash for h in db.query(RateLimitHit))

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_db
 from app.routers import ceei, ceei_auth, public, vote
+from app.security import client_ip
 
 settings = get_settings()
 
@@ -53,7 +54,11 @@ app.include_router(ceei.router)
 
 
 @app.get("/api/sante", tags=["diagnostic"])
-def sante(db: Session = Depends(get_db)) -> dict:
-    """Vérifie que l'API répond et que la base de données est joignable."""
+def sante(request: Request, db: Session = Depends(get_db)) -> dict:
+    """Vérifie que l'API répond et que la base de données est joignable.
+
+    « votre_ip » : l'adresse sous laquelle l'API voit le visiteur (celle utilisée par la limitation
+    anti-abus). Elle doit être celle du visiteur, pas celle du relais Vercel.
+    """
     db.execute(text("SELECT 1"))
-    return {"api": "ok", "base": "ok", "environnement": settings.environment}
+    return {"api": "ok", "base": "ok", "environnement": settings.environment, "votre_ip": client_ip(request)}

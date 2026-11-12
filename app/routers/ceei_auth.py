@@ -19,6 +19,7 @@ from app.models import AdminUser, AuditLog
 from app.schemas import AccountOut, LoginIn, TotpIn
 from app import mailer
 from app.security import (
+    client_ip,
     DUMMY_HASH,
     issue_signed,
     login_code_tag,
@@ -50,10 +51,6 @@ def _set_cookie(response: Response, name: str, value: str, max_age: int) -> None
     response.set_cookie(name, value, max_age=max_age, httponly=True, secure=settings.is_production, samesite="strict", path="/")
 
 
-def _client(request: Request) -> str:
-    return request.client.host if request.client else "inconnu"
-
-
 def account_out(a: AdminUser) -> AccountOut:
     return AccountOut(id=str(a.id), email=a.email, first_name=a.first_name, last_name=a.last_name, role=a.role, permissions=list(a.permissions or []))
 
@@ -69,7 +66,7 @@ def current_admin(db: Session = Depends(get_db), ceei_session: str | None = Cook
 
 @router.post("/login", dependencies=[Depends(csrf_guard)])
 def login(body: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    if not login_limiter.hit(_client(request)):
+    if not login_limiter.hit(db, client_ip(request)):
         raise HTTPException(429, detail="trop_de_tentatives")
     admin = db.scalar(select(AdminUser).where(AdminUser.email == body.email.strip().lower()))
     # Vérification même pour un compte inexistant : le temps de réponse ne révèle rien.
@@ -96,7 +93,7 @@ def second_factor(body: TotpIn, response: Response, db: Session = Depends(get_db
         admin = None
     if admin is None or not admin.is_active:
         raise HTTPException(401, detail="code_invalide")
-    if not totp_limiter.hit(ceei_pre or ""):  # 5 codes au plus par étape de connexion
+    if not totp_limiter.hit(db, ceei_pre or ""):  # 5 codes au plus par étape de connexion
         raise HTTPException(429, detail="trop_de_tentatives")
     code = "".join(ch for ch in body.code if ch.isdigit())
     if not hmac.compare_digest(login_code_tag(admin_id, salt, code), tag):

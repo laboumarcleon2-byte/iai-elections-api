@@ -1,0 +1,21 @@
+# Jamais envoyé à Vercel : secrets et données personnelles
+.env
+.env.*
+!.env.example
+donnees/
+rapports/
+*.db
+*.xlsx
+*.xls
+*.csv
+
+# Inutile en production
+.venv/
+__pycache__/
+.pytest_cache/
+tests/
+scripts/
+alembic/
+alembic.ini
+requirements-dev.txt
+requirements.lock

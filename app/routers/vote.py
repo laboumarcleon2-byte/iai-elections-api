@@ -19,15 +19,15 @@ from app.db import get_db
 from app.elections import current_election, current_round, public_election, round_candidates, round_positions, round_status
 from app.models import Ballot, BallotChoice, ElectionRound, Participation, Student, VotingToken
 from app.schemas import BallotIn, TokenIn, VoterOut, VoteSession
-from app.security import hash_voting_token, token_limiter
+from app.security import client_ip, hash_voting_token, token_limiter
 
 router = APIRouter(prefix="/api/vote", tags=["vote"])
 
 
-def _fail(request: Request, status: int, code: str):
+def _fail(request: Request, db: Session, status: int, code: str):
     if code == "jeton_invalide":
-        ip = request.client.host if request.client else "inconnu"
-        if not token_limiter.hit(ip):  # §6.4 : anti-force brute
+        db.rollback()  # aucun verrou ni écriture en cours ne doit être validé avec le compteur
+        if not token_limiter.hit(db, client_ip(request)):  # §6.4 : anti-force brute
             raise HTTPException(429, detail="trop_de_tentatives")
     raise HTTPException(status, detail=code)
 
@@ -40,14 +40,14 @@ def _check(request: Request, db: Session, token: str, lock: bool = False) -> tup
     election = current_election(db)
     r = current_round(db, election) if election else None
     if vt is None or vt.revoked_at is not None or r is None or vt.round_id != r.id:
-        _fail(request, 401, "jeton_invalide")
+        _fail(request, db, 401, "jeton_invalide")
     if db.get(Participation, (r.id, vt.student_id)) is not None:
-        _fail(request, 409, "deja_vote")
+        _fail(request, db, 409, "deja_vote")
     if round_status(r) != "ouvert":
-        _fail(request, 423, "scrutin_ferme")
+        _fail(request, db, 423, "scrutin_ferme")
     student = db.get(Student, vt.student_id)
     if student is None or student.is_ceei_member:
-        _fail(request, 401, "jeton_invalide")
+        _fail(request, db, 401, "jeton_invalide")
     return r, vt, student
 
 
