@@ -21,6 +21,19 @@ class Settings(BaseSettings):
 
     environment: str = "development"
 
+    # Envoi des e-mails (Gmail : mot de passe d'application, jamais le mot de passe du compte).
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    mail_from: str = "CEEI IAI-Togo <noreply@example.com>"
+    # Adresse du site, utilisée pour construire les liens d'invitation.
+    frontend_url: str = "http://localhost:3000"
+
+    @property
+    def mail_enabled(self) -> bool:
+        return bool(self.smtp_host and self.smtp_user and self.smtp_password)
+
     @property
     def is_production(self) -> bool:
         return self.environment == "production"

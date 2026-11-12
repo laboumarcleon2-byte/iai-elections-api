@@ -3,6 +3,10 @@
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"  # avant tout import de l'application
+# Jamais d'envoi réel d'e-mail pendant les tests, même si .env contient des identifiants Gmail.
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_USER"] = ""
+os.environ["SMTP_PASSWORD"] = ""
 
 from pathlib import Path
 

@@ -393,3 +393,24 @@ def confirm(db: Session, admin: AdminUser, action: str, opens_at: datetime | Non
         raise ActionError("action_inconnue", 422)
     db.commit()
 
+
+
+def send_reissued_invitation(db: Session, student_id: str, token: str) -> str:
+    """Envoie le nouveau lien à l'étudiant (si l'envoi d'e-mails est configuré). Renvoie le statut d'envoi."""
+    from app.config import get_settings
+    from app.mailer import build_invitation, send_all
+
+    if not get_settings().mail_enabled:
+        return "non_envoyee"
+    election, r = _context(db)
+    student = db.get(Student, uuid.UUID(student_id))
+    vt = db.scalar(select(VotingToken).where(VotingToken.token_hash == hash_voting_token(token)))
+    msg = build_invitation(student.email, student.first_names.split(" ")[0], token, election.title, r.number, _aware(r.closes_at), reissue=True)
+    try:
+        ((_, error),) = send_all([msg], pause_seconds=0)
+    except Exception:  # serveur d'e-mail injoignable : la réémission reste valable, on la signale
+        error = "erreur"
+    status = "envoyee" if error is None else ("rejetee" if error == "rejetee" else "erreur")
+    vt.email_status, vt.sent_at = status, now()
+    db.commit()
+    return status

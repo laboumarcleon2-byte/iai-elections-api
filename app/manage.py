@@ -18,8 +18,10 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import SessionLocal
-from app.elections import current_election, current_round
+from app.elections import _aware, current_election, current_round
+from app.mailer import MailNotConfigured, build_invitation, deliver_invitations, send_all
 from app.models import AdminUser, AuditLog, Election, ElectionRound, Position, RoundPosition, Student, VotingToken
 from app.referentiel import POSTES
 from app.security import hash_password, hash_voting_token, new_totp_secret, new_voting_token, totp_uri
@@ -119,9 +121,13 @@ def main(argv: list[str] | None = None) -> int:
         help="génère un mot de passe solide et l'affiche une seule fois (au lieu de le demander au clavier)",
     )
 
-    p = sub.add_parser("invitations", help="génère les jetons du tour en cours (liens écrits dans un CSV local)")
+    p = sub.add_parser("invitations", help="génère les jetons du tour en cours et les envoie par e-mail (ou les écrit dans un CSV local)")
+    p.add_argument("--envoyer", action="store_true", help="envoie les invitations par e-mail (sinon : liens écrits dans un CSV local)")
     p.add_argument("--sortie", type=Path, default=Path("rapports/liens-invitation.csv"))
-    p.add_argument("--base-url", default="http://localhost:3000")
+    p.add_argument("--base-url", default=None, help="adresse du site (par défaut : FRONTEND_URL)")
+
+    p = sub.add_parser("test-email", help="envoie une invitation d'exemple (lien non valide) pour vérifier l'envoi et la mise en page")
+    p.add_argument("--a", dest="destinataire", required=True)
 
     args = parser.parse_args(argv)
     with SessionLocal() as db:
@@ -154,14 +160,37 @@ def main(argv: list[str] | None = None) -> int:
             if not r:
                 print("Aucune élection : lancez d'abord init-election.", file=sys.stderr)
                 return 1
+            if args.envoyer and not get_settings().mail_enabled:
+                print("Envoi impossible : SMTP_HOST, SMTP_USER et SMTP_PASSWORD manquent dans .env.", file=sys.stderr)
+                return 1
             issued = generate_invitations(db, r)
+            if args.envoyer:
+                counts = deliver_invitations(db, r, issued, election.title)
+                db.add(AuditLog(actor="Administrateur technique", action="Envoi des invitations", detail=f"Tour {r.number} : {counts['envoyee']} envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur."))
+                db.commit()
+                print(f"Tour {r.number} : {counts['envoyee']} invitation(s) envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur.")
+                return 0
+            base_url = (args.base_url or get_settings().frontend_url).rstrip("/")
             args.sortie.parent.mkdir(parents=True, exist_ok=True)
             with args.sortie.open("w", newline="", encoding="utf-8-sig") as f:
                 w = csv.writer(f, delimiter=";")
                 w.writerow(["Nom", "Prénoms", "E-mail", "Lien d'invitation"])
                 for s, token in issued:
-                    w.writerow([s.last_name, s.first_names, s.email, f"{args.base_url}/vote#{token}"])
+                    w.writerow([s.last_name, s.first_names, s.email, f"{base_url}/vote#{token}"])
             print(f"{len(issued)} invitation(s) générée(s) pour le tour {r.number}. Liens : {args.sortie} (fichier sensible, ne pas partager).")
+        elif args.cmd == "test-email":
+            election = current_election(db)
+            r = current_round(db, election) if election else None
+            title = election.title if election else "Élections du Comité des étudiants"
+            closes = _aware(r.closes_at) if r else datetime.now(UTC)
+            msg = build_invitation(args.destinataire, "Test", "exemple-de-lien-non-valide", title, r.number if r else 1, closes)
+            msg.replace_header("Subject", "[TEST] " + msg["Subject"])
+            try:
+                (_, error), = send_all([msg], pause_seconds=0)
+            except MailNotConfigured as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            print("E-mail de test envoyé." if error is None else f"Échec : {error}")
     return 0
 
 

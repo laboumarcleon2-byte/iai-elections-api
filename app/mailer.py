@@ -1,0 +1,153 @@
+"""Envoi des invitations par e-mail (cahier des charges §6.1, §6.5).
+
+Gmail (smtp.gmail.com:587, STARTTLS) avec un mot de passe d'application.
+Limite Gmail : environ 500 destinataires par jour pour un compte gratuit — suffisant pour un tour,
+mais à surveiller si un second tour a lieu le même jour.
+"""
+
+import smtplib
+import ssl
+import time
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from email.message import EmailMessage
+from email.utils import make_msgid
+from html import escape
+
+from app.config import get_settings
+
+LOME = UTC  # heure du Togo = UTC+0, sans heure d'été (§17.5)
+JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+class MailNotConfigured(RuntimeError):
+    pass
+
+
+def format_date(dt: datetime) -> str:
+    d = dt.astimezone(LOME)
+    return f"{JOURS[d.weekday()]} {d.day} {MOIS[d.month - 1]} {d.year} à {d:%H:%M}"
+
+
+def invitation_link(token: str) -> str:
+    # Le jeton est dans le fragment (#) : il n'est jamais envoyé au serveur ni écrit dans les journaux.
+    return f"{get_settings().frontend_url.rstrip('/')}/vote#{token}"
+
+
+def build_invitation(
+    to: str, first_name: str, token: str, election_title: str, round_number: int, closes_at: datetime, reissue: bool = False
+) -> EmailMessage:
+    settings = get_settings()
+    link = invitation_link(token)
+    tour = "second tour" if round_number == 2 else "premier tour"
+    subject = f"Votre invitation à voter — {election_title}" + (" (second tour)" if round_number == 2 else "")
+    if reissue:
+        subject = f"Nouvelle invitation à voter — {election_title}"
+    intro = (
+        "Suite à votre demande auprès de la CEEI, voici votre nouveau lien personnel. L'ancien lien ne fonctionne plus."
+        if reissue
+        else f"Le {tour} de l'{election_title[0].lower() + election_title[1:]} est ouvert sur la plateforme IAI-Togo Élections."
+    )
+    cloture = format_date(closes_at)
+
+    text = f"""Bonjour {first_name},
+
+{intro}
+
+Votre lien personnel pour voter :
+{link}
+
+Le scrutin se clôture le {cloture} (heure du Togo).
+
+Ce lien est personnel : ne le transférez à personne. Il ne permet de voter qu'une seule fois.
+Ouvrir le lien n'enregistre pas votre vote : vous pourrez consulter les candidats, faire vos choix,
+vérifier le récapitulatif, puis confirmer.
+
+La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.
+En cas de problème, contactez la CEEI.
+
+Commission Électorale Estudiantine Indépendante — IAI-Togo
+"""
+
+    html = f"""<!doctype html>
+<html lang="fr"><body style="margin:0;background:#fcfaf6;font-family:Arial,Helvetica,sans-serif;color:#0c1a32">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fcfaf6;padding:24px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fffdfa;border:1px solid #dfd7c5;border-radius:12px">
+<tr><td style="background:#08173f;border-radius:12px 12px 0 0;padding:20px 24px;color:#fbf4e6">
+<div style="font-size:12px;letter-spacing:2px;color:#eab444;font-weight:bold">CEEI · IAI-TOGO ÉLECTIONS</div>
+<div style="font-size:20px;font-weight:bold;margin-top:6px">{escape(election_title)}</div>
+</td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 12px">Bonjour {escape(first_name)},</p>
+<p style="margin:0 0 20px">{escape(intro)}</p>
+<p style="margin:0 0 24px;text-align:center">
+<a href="{escape(link)}" style="display:inline-block;background:#eab444;color:#08173f;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:8px">Accéder à mon bulletin</a>
+</p>
+<p style="margin:0 0 12px">Clôture du scrutin : <strong>{escape(cloture)}</strong> (heure du Togo).</p>
+<p style="margin:0 0 12px;font-size:14px;color:#545e6f">Ce lien est <strong>personnel</strong> : ne le transférez à personne. Il ne permet de voter qu'une seule fois. Ouvrir le lien n'enregistre pas votre vote.</p>
+<p style="margin:0;font-size:13px;color:#545e6f">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br><span style="word-break:break-all">{escape(link)}</span></p>
+</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #dfd7c5;font-size:12px;color:#545e6f">
+La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.<br>
+Commission Électorale Estudiantine Indépendante — IAI-Togo
+</td></tr>
+</table></td></tr></table></body></html>"""
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = settings.mail_from
+    msg["To"] = to
+    msg["Message-ID"] = make_msgid(domain=(settings.smtp_user or "ceei").split("@")[-1])
+    msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
+    return msg
+
+
+def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> list[tuple[EmailMessage, str | None]]:
+    """Envoie les messages par une seule connexion. Renvoie (message, erreur ou None) pour chacun.
+
+    La pause entre deux envois évite d'être bloqué par Gmail comme expéditeur de masse.
+    """
+    settings = get_settings()
+    if not settings.mail_enabled:
+        raise MailNotConfigured("SMTP_HOST, SMTP_USER et SMTP_PASSWORD doivent être définis dans .env")
+    results: list[tuple[EmailMessage, str | None]] = []
+    context = ssl.create_default_context()
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as smtp:  # type: ignore[arg-type]
+        smtp.starttls(context=context)
+        smtp.login(settings.smtp_user, settings.smtp_password)  # type: ignore[arg-type]
+        for i, msg in enumerate(messages):
+            if i and pause_seconds:
+                time.sleep(pause_seconds)
+            try:
+                refused = smtp.send_message(msg)
+                results.append((msg, "rejetee" if refused else None))
+            except smtplib.SMTPRecipientsRefused:
+                results.append((msg, "rejetee"))
+            except smtplib.SMTPException as exc:
+                results.append((msg, f"erreur: {exc.__class__.__name__}"))
+    return results
+
+
+def deliver_invitations(db, round_, issued, election_title: str, pause_seconds: float = 1.0) -> dict[str, int]:
+    """Envoie les invitations générées et enregistre le statut de chaque envoi (§6.5)."""
+    from app.elections import _aware, now
+    from app.models import VotingToken
+    from app.security import hash_voting_token
+
+    messages = {
+        token: build_invitation(s.email, s.first_names.split(" ")[0], token, election_title, round_.number, _aware(round_.closes_at))
+        for s, token in issued
+    }
+    by_message = {id(m): t for t, m in messages.items()}
+    counts = {"envoyee": 0, "rejetee": 0, "erreur": 0}
+    for msg, error in send_all(messages.values(), pause_seconds):
+        token = by_message[id(msg)]
+        vt = db.query(VotingToken).filter(VotingToken.token_hash == hash_voting_token(token)).one()
+        status = "envoyee" if error is None else ("rejetee" if error == "rejetee" else "erreur")
+        vt.email_status, vt.sent_at = status, now()
+        counts[status] += 1
+    db.commit()
+    return counts

@@ -68,9 +68,12 @@ def reissue(body: ReissueIn, db: Session = Depends(get_db), admin: AdminUser = D
     if not body.identity_verified:
         raise HTTPException(422, detail="identite_non_verifiee")
     token = run(ceei.reissue, db, admin, body.student_id, body.reason)
-    # Hors production seulement : le lien est renvoyé pour tester sans service d'e-mail.
-    # En production, il sera envoyé à l'étudiant et jamais montré à l'administrateur.
-    return {"ok": True} if get_settings().is_production else {"ok": True, "demoLink": f"/vote#{token}"}
+    email = ceei.send_reissued_invitation(db, body.student_id, token)
+    # Le lien part par e-mail à l'étudiant. Hors production seulement, il est aussi renvoyé
+    # à l'écran pour pouvoir tester ; en production, l'administrateur ne le voit jamais.
+    if get_settings().is_production:
+        return {"ok": True, "emailStatus": email}
+    return {"ok": True, "emailStatus": email, "demoLink": f"/vote#{token}"}
 
 
 @router.get("/audit", response_model=list[AuditEntryOut], **OUT)
