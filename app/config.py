@@ -34,6 +34,8 @@ class Settings(BaseSettings):
         # Google affiche le mot de passe d'application par groupes de 4 (« abcd efgh … ») : on retire les espaces.
         return v.replace(" ", "").strip("\"'") if v else v
     mail_from: str = "CEEI IAI-Togo <noreply@example.com>"
+    # Clé des tâches planifiées (Vercel Cron l'envoie dans « Authorization: Bearer … »). Absente : tâches désactivées.
+    cron_secret: str | None = None
     # Adresse du site, utilisée pour construire les liens d'invitation.
     frontend_url: str = "http://localhost:3000"
 

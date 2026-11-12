@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.routers import ceei, ceei_auth, public, vote
+from app.routers import ceei, ceei_auth, public, taches, vote
 from app.security import client_ip
 
 settings = get_settings()
@@ -51,6 +51,7 @@ app.include_router(public.router)
 app.include_router(vote.router)
 app.include_router(ceei_auth.router)
 app.include_router(ceei.router)
+app.include_router(taches.router)
 
 
 @app.get("/api/sante", tags=["diagnostic"])

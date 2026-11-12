@@ -180,36 +180,77 @@ def deliver_login_code(to: str, first_name: str, code: str, minutes: int) -> boo
     return error is None
 
 
+# Échecs temporaires (Gmail occupé, connexion coupée) : nouvel essai après ces pauses, en secondes.
+RETRY_DELAYS = (2, 5)
+
+
+def _connect(settings):
+    smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30)  # type: ignore[arg-type]
+    try:
+        smtp.starttls(context=ssl.create_default_context())
+        smtp.login(settings.smtp_user, settings.smtp_password)  # type: ignore[arg-type]
+    except (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected) as exc:
+        # Gmail coupe parfois la connexion au lieu de répondre 535 quand le mot de passe est refusé.
+        raise MailNotConfigured(
+            "Gmail refuse l'identifiant ou le mot de passe d'application (SMTP_USER / SMTP_PASSWORD dans .env). "
+            "Vérifiez la validation en deux étapes du compte et créez un nouveau mot de passe d'application."
+        ) from exc
+    return smtp
+
+
+def _close(smtp) -> None:
+    try:
+        smtp.quit()
+    except Exception:  # connexion déjà coupée : rien à fermer
+        pass
+
+
 def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> list[tuple[EmailMessage, str | None]]:
     """Envoie les messages par une seule connexion. Renvoie (message, erreur ou None) pour chacun.
 
+    - « rejetee » : refus définitif (adresse inexistante, code 5xx) — inutile de réessayer ;
+    - échec temporaire (code 4xx, connexion coupée, délai dépassé) : nouvel essai automatique après
+      RETRY_DELAYS, en se reconnectant si besoin ; au-delà, « erreur: … » (relancé plus tard).
     La pause entre deux envois évite d'être bloqué par Gmail comme expéditeur de masse.
     """
     settings = get_settings()
     if not settings.mail_enabled:
         raise MailNotConfigured("SMTP_HOST, SMTP_USER et SMTP_PASSWORD doivent être définis dans .env")
     results: list[tuple[EmailMessage, str | None]] = []
-    context = ssl.create_default_context()
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as smtp:  # type: ignore[arg-type]
-        smtp.starttls(context=context)
-        try:
-            smtp.login(settings.smtp_user, settings.smtp_password)  # type: ignore[arg-type]
-        except (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected) as exc:
-            # Gmail coupe parfois la connexion au lieu de répondre 535 quand le mot de passe est refusé.
-            raise MailNotConfigured(
-                "Gmail refuse l'identifiant ou le mot de passe d'application (SMTP_USER / SMTP_PASSWORD dans .env). "
-                "Vérifiez la validation en deux étapes du compte et créez un nouveau mot de passe d'application."
-            ) from exc
+    smtp = _connect(settings)
+    try:
         for i, msg in enumerate(messages):
             if i and pause_seconds:
                 time.sleep(pause_seconds)
-            try:
-                refused = smtp.send_message(msg)
-                results.append((msg, "rejetee" if refused else None))
-            except smtplib.SMTPRecipientsRefused:
-                results.append((msg, "rejetee"))
-            except smtplib.SMTPException as exc:
-                results.append((msg, f"erreur: {exc.__class__.__name__}"))
+            outcome: str | None = None
+            for attempt in range(len(RETRY_DELAYS) + 1):
+                try:
+                    if smtp is None:
+                        smtp = _connect(settings)
+                    refused = smtp.send_message(msg)
+                    outcome = "rejetee" if refused else None
+                    break
+                except smtplib.SMTPRecipientsRefused:
+                    outcome = "rejetee"
+                    break
+                except smtplib.SMTPResponseException as exc:
+                    if 500 <= exc.smtp_code < 600:
+                        outcome = "rejetee"
+                        break
+                    outcome = f"erreur: {exc.__class__.__name__}"
+                except (smtplib.SMTPServerDisconnected, OSError) as exc:
+                    if smtp is not None:
+                        _close(smtp)
+                    smtp = None  # reconnexion au prochain essai
+                    outcome = f"erreur: {exc.__class__.__name__}"
+                except smtplib.SMTPException as exc:
+                    outcome = f"erreur: {exc.__class__.__name__}"
+                if attempt < len(RETRY_DELAYS):
+                    time.sleep(RETRY_DELAYS[attempt])
+            results.append((msg, outcome))
+    finally:
+        if smtp is not None:
+            _close(smtp)
     return results
 
 

@@ -27,6 +27,9 @@ class FakeSMTP:
     def __exit__(self, *exc):
         return False
 
+    def quit(self):
+        pass
+
     def starttls(self, context=None):
         self.tls = True
 
@@ -49,6 +52,7 @@ def smtp(monkeypatch):
     get_settings.cache_clear()
     FakeSMTP.sent, FakeSMTP.refuse = [], set()
     monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(mailer.time, "sleep", lambda s: None)  # pas d'attente réelle dans les tests
     yield FakeSMTP
     get_settings.cache_clear()
 
@@ -227,3 +231,93 @@ def test_mention_donnees_personnelles_dans_l_invitation(smtp):
     for part in (msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()):
         assert "2019-014" in part and "https://vote.example/donnees-personnelles" in part
         assert "3 mois" in part and "secret" in part
+
+
+# ---------------------------------------------------------------- Nouvel essai automatique (§6.5)
+
+
+def _invitation(to="afi@example.com"):
+    return mailer.build_invitation(to, "Afi", "JETON", "Élections 2027", 1, datetime(2027, 3, 3, 18, 0, tzinfo=UTC))
+
+
+def test_echec_temporaire_puis_reussite(smtp, monkeypatch):
+    original, essais = smtp.send_message, []
+
+    def occupe_deux_fois(self, msg):
+        essais.append(1)
+        if len(essais) <= 2:
+            raise smtplib.SMTPDataError(421, b"service occupe, reessayez")
+        return original(self, msg)
+
+    monkeypatch.setattr(smtp, "send_message", occupe_deux_fois)
+    ((_, erreur),) = mailer.send_all([_invitation()], pause_seconds=0)
+    assert erreur is None and len(essais) == 3 and len(smtp.sent) == 1
+
+
+def test_refus_definitif_sans_nouvel_essai(smtp, monkeypatch):
+    essais = []
+
+    def adresse_inconnue(self, msg):
+        essais.append(1)
+        raise smtplib.SMTPDataError(550, b"adresse inconnue")
+
+    monkeypatch.setattr(smtp, "send_message", adresse_inconnue)
+    ((_, erreur),) = mailer.send_all([_invitation()], pause_seconds=0)
+    assert erreur == "rejetee" and len(essais) == 1
+
+
+def test_connexion_coupee_puis_reconnexion(smtp, monkeypatch):
+    original, connexions = smtp.send_message, []
+    init = smtp.__init__
+
+    def compter(self, *a, **k):
+        connexions.append(1)
+        init(self, *a, **k)
+
+    def coupe_une_fois(self, msg):
+        if len(connexions) == 1:
+            raise smtplib.SMTPServerDisconnected("connexion perdue")
+        return original(self, msg)
+
+    monkeypatch.setattr(smtp, "__init__", compter)
+    monkeypatch.setattr(smtp, "send_message", coupe_une_fois)
+    resultats = mailer.send_all([_invitation(), _invitation("kossi@example.com")], pause_seconds=0)
+    assert [e for _, e in resultats] == [None, None] and len(connexions) == 2
+
+
+def test_echec_persistant_reste_en_erreur(smtp, monkeypatch):
+    def toujours_occupe(self, msg):
+        raise smtplib.SMTPDataError(451, b"plus tard")
+
+    monkeypatch.setattr(smtp, "send_message", toujours_occupe)
+    ((_, erreur),) = mailer.send_all([_invitation()], pause_seconds=0)
+    assert erreur.startswith("erreur")
+
+
+def test_tache_quotidienne_de_relance(client, admin_ceei, db, scrutin, smtp, monkeypatch):
+    route = "/api/taches/relance-invitations"
+    assert client.get(route).status_code == 404  # pas de clé configurée : la route n'existe pas
+    monkeypatch.setenv("CRON_SECRET", "cle-des-taches")
+    get_settings.cache_clear()
+    monkeypatch.setattr(mailer, "get_settings", get_settings)
+    assert client.get(route, headers={"Authorization": "Bearer mauvaise"}).status_code == 401
+    ok = {"Authorization": "Bearer cle-des-taches"}
+    assert client.get(route, headers=ok).json()["ignore"] == "liste_non_validee"
+
+    _sans_invitations(db)
+    admin_ceei.post("/api/ceei/electoral-list/validate", json={})
+    original = smtp.send_message
+
+    def en_panne(self, msg):
+        raise smtplib.SMTPDataError(451, b"plus tard")
+
+    monkeypatch.setattr(smtp, "send_message", en_panne)
+    admin_ceei.post("/api/ceei/invitations/send", json={})
+    assert admin_ceei.get("/api/ceei/invitations/status").json()["errors"] == 3
+
+    monkeypatch.setattr(smtp, "send_message", original)
+    res = client.get(route, headers=ok).json()
+    assert res == {"ok": True, "envoyees": 3, "rejetees": 0, "erreurs": 0}
+    assert admin_ceei.get("/api/ceei/invitations/status").json()["errors"] == 0
+    journal = admin_ceei.get("/api/ceei/audit").json()[0]
+    assert journal["actor"] == "Tâche automatique (relance quotidienne)"

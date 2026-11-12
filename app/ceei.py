@@ -604,7 +604,9 @@ def validate_list(db: Session, admin: AdminUser) -> None:
     db.commit()
 
 
-def send_invitations_batch(db: Session, admin: AdminUser, mode: str = "nouvelles", batch: int = SEND_BATCH) -> SendBatchOut:
+def send_invitations_batch(
+    db: Session, admin: AdminUser | None, mode: str = "nouvelles", batch: int = SEND_BATCH, actor: str | None = None
+) -> SendBatchOut:
     """Envoie un lot d'invitations pour le tour en cours ; l'écran rappelle tant qu'il en reste.
 
     Le jeton en clair n'existe qu'au moment de l'envoi : il est créé, envoyé, puis seule son empreinte reste.
@@ -668,7 +670,7 @@ def send_invitations_batch(db: Session, admin: AdminUser, mode: str = "nouvelles
             raise ActionError("envoi_impossible", 503) from None
         log(
             db,
-            name_of(admin),
+            actor or name_of(admin),  # type: ignore[arg-type]
             "Envoi des invitations" if mode == "nouvelles" else "Nouvel envoi des invitations en erreur",
             f"Tour {r.number} : {counts['envoyee']} envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur.",
         )

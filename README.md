@@ -132,11 +132,15 @@ le navigateur appelle `/api/backend/…` et Next relaie vers FastAPI (cookies de
 Supprimer ce fichier pour revenir au mode simulé. Les liens de vote fictifs et l'identifiant de test
 sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet environnement.
 
+## Hébergement
+
+- API : https://iai-togo-elections-api.vercel.app (Vercel, région Londres, près de Neon). Variables dans le projet
+  Vercel : DATABASE_URL, SESSION_SECRET, SMTP_*, MAIL_FROM, FRONTEND_URL, CORS_ORIGINS, ENVIRONMENT=production,
+  CRON_SECRET (tâches planifiées). Déploiement : `npx vercel deploy --prod` depuis `backend/` (`.vercelignore`
+  exclut `.env` et les données d'étudiants). Migrations : `alembic upgrade head` depuis un poste avec `.env`.
+- Tâche quotidienne (vercel.json) : `/api/taches/relance-invitations` vers 7 h UTC, relance les invitations « en erreur ».
+
 ## Reste à faire
 
-Annulation d'un tour (§7.5, cas graves), hébergement de l'API, branchement du frontend
-(`API_URL`, proxy Next.js pour les cookies), import des vraies listes Excel.
-
-Fait : envoi des invitations par e-mail (`invitations --envoyer`, `test-email --a`), suspension,
-reprise et prolongation du scrutin (`POST /api/ceei/incident`), dates du tour fixées par
-l'administrateur CEEI avant l'ouverture (`POST /api/ceei/schedule`) — permission « election ».
+Suppression ou anonymisation des données après le délai de recours (§16.1), procédure écrite de sauvegarde et de
+restauration, organisation d'un nouveau scrutin après l'annulation d'un tour, import des vraies listes Excel.
