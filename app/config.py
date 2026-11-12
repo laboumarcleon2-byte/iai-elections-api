@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +27,12 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str | None = None
     smtp_password: str | None = None
+
+    @field_validator("smtp_password")
+    @classmethod
+    def _sans_espaces(cls, v: str | None) -> str | None:
+        # Google affiche le mot de passe d'application par groupes de 4 (« abcd efgh … ») : on retire les espaces.
+        return v.replace(" ", "").strip("\"'") if v else v
     mail_from: str = "CEEI IAI-Togo <noreply@example.com>"
     # Adresse du site, utilisée pour construire les liens d'invitation.
     frontend_url: str = "http://localhost:3000"
