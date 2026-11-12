@@ -43,7 +43,7 @@ def test_mauvais_identifiants_meme_reponse(client, admin):
     a = client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "faux"})
     b = client.post("/api/ceei/login", json={"email": "inconnu@ceei.example", "password": "faux"})
     assert a.status_code == b.status_code == 401
-    assert a.json() == b.json() == {"detail": "identifiants_invalides"}
+    assert a.json() == b.json() and a.json()["error"] == "identifiants_invalides"
 
 
 def test_code_2fa_faux_puis_limitation(client, admin):

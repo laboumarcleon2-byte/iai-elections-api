@@ -1,7 +1,10 @@
 """Point d'entrée de l'API IAI-Togo Élections."""
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -27,6 +30,20 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Erreurs au format attendu par le frontend : {"error": "code"} (et "detail", format FastAPI)."""
+    code = exc.detail if isinstance(exc.detail, str) else "erreur"
+    return JSONResponse({"error": code, "detail": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Pas de renvoi des valeurs reçues (elles peuvent contenir un jeton ou un mot de passe).
+    champs = [".".join(str(p) for p in e.get("loc", [])[1:]) for e in exc.errors()]
+    return JSONResponse({"error": "requete_invalide", "detail": "requete_invalide", "champs": champs}, status_code=422)
 
 
 app.include_router(public.router)

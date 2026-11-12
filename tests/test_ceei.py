@@ -45,7 +45,7 @@ def test_permission_manquante(admin_client, db):
     a = db.scalars(select(AdminUser)).one()
     a.permissions = ["journal"]
     db.commit()
-    assert admin_client.get("/api/ceei/scores").json() == {"detail": "interdit"}
+    assert admin_client.get("/api/ceei/scores").json()["error"] == "interdit"
     assert admin_client.get("/api/ceei/audit").status_code == 200
 
 
@@ -76,7 +76,7 @@ def test_reemission(admin_client, scrutin):
 
     # Après le vote, la réémission est impossible (jamais de 2e vote).
     admin_client.post("/api/vote/ballot", json={"token": nouveau, "choices": bulletin(scrutin)})
-    assert admin_client.post("/api/ceei/reissue", json=payload).json() == {"detail": "deja_vote"}
+    assert admin_client.post("/api/ceei/reissue", json=payload).json()["error"] == "deja_vote"
 
 
 def test_journal(admin_client):

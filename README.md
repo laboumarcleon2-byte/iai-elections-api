@@ -120,6 +120,18 @@ direct à Neon réservé et tracé, et l'étude d'un dépôt différé des bulle
 
 Les tests utilisent une base SQLite en mémoire : ils ne touchent jamais Neon.
 
+## Tester en local avec le frontend (sans toucher à Neon)
+
+```bash
+python scripts/local.py preparer --ouvert   # base SQLite dev-local.db, données FICTIVES, compte admin de test
+python scripts/local.py serveur             # API sur http://127.0.0.1:8000
+```
+
+Côté frontend, le fichier `frontend/.env.development.local` contient `API_URL=http://127.0.0.1:8000/api` :
+le navigateur appelle `/api/backend/…` et Next relaie vers FastAPI (cookies de session CEEI « same-site »).
+Supprimer ce fichier pour revenir au mode simulé. Les liens de vote fictifs et l'identifiant de test
+sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet environnement.
+
 ## Reste à faire
 
 Annulation d'un tour (§7.5, cas graves), hébergement de l'API, branchement du frontend
