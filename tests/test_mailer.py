@@ -115,13 +115,11 @@ def test_envoi_reel_du_code_via_smtp(smtp):
     assert smtp.sent[-1]["Subject"] == "Code de connexion CEEI : 123456"
 
 
-def test_logo_integre_aux_emails(smtp):
+def test_logo_par_adresse_sans_piece_jointe(smtp):
     for msg in (
         mailer.build_invitation("a@example.com", "Afi", "JETON", "Élections 2027", 1, datetime(2027, 3, 3, 18, 0, tzinfo=UTC)),
         mailer.build_login_code("a@example.com", "Marc", "123456", 10),
     ):
         html = msg.get_body(("html",)).get_content()
-        assert f"cid:{mailer.LOGO_CID}" in html
-        images = [p for p in msg.walk() if p.get_content_type() == "image/png"]
-        assert len(images) == 1 and images[0]["Content-ID"] == f"<{mailer.LOGO_CID}>"
-        assert images[0].get_content() == mailer.LOGO_PNG
+        assert 'src="https://vote.example/logo-email.png"' in html
+        assert not [p for p in msg.walk() if p.get_content_maintype() == "image"]  # aucune image jointe
