@@ -70,6 +70,24 @@ from app.models import Candidate, Student  # noqa: E402
 from app.security import login_limiter, token_limiter, totp_limiter  # noqa: E402
 
 
+# Codes de connexion « envoyés » pendant les tests (aucun e-mail réel) : le dernier est SENT_CODES[-1].
+SENT_CODES: list[dict] = []
+
+
+@pytest.fixture(autouse=True)
+def _codes_de_connexion(monkeypatch):
+    from app import mailer
+
+    SENT_CODES.clear()
+
+    def capture(to, first_name, code, minutes):
+        SENT_CODES.append({"to": to, "code": code, "minutes": minutes})
+        return True
+
+    monkeypatch.setattr(mailer, "deliver_login_code", capture)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _reset_limiters():
     for limiter in (token_limiter, login_limiter, totp_limiter):

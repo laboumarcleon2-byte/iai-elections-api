@@ -1,4 +1,4 @@
-import pyotp
+from .conftest import SENT_CODES
 import pytest
 
 from app.manage import create_admin
@@ -14,7 +14,7 @@ def admin(db):
 
 def connecter(client, secret):
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP}).json() == {"step": "2fa"}
-    return client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()})
+    return client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]})
 
 
 def test_mot_de_passe_court_refuse(db):
@@ -54,8 +54,33 @@ def test_code_2fa_faux_puis_limitation(client, admin):
 
 
 def test_2fa_sans_etape_mot_de_passe(client, admin):
-    _, secret = admin
-    assert client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()}).status_code == 401
+    assert client.post("/api/ceei/2fa", json={"code": "123456"}).status_code == 401
+
+
+def test_code_envoye_par_email(client, admin):
+    client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP})
+    (envoi,) = SENT_CODES
+    assert envoi["to"] == "admin@ceei.example" and envoi["code"].isdigit() and len(envoi["code"]) == 6
+    # Le cookie intermédiaire ne contient jamais le code en clair.
+    assert envoi["code"] not in (client.cookies.get("ceei_pre") or "")
+    assert client.post("/api/ceei/2fa", json={"code": f"{envoi['code'][:3]} {envoi['code'][3:]}"}).status_code == 200
+
+
+def test_code_d_une_autre_connexion_refuse(client, admin):
+    client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP})
+    ancien = SENT_CODES[-1]["code"]
+    client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP})
+    if SENT_CODES[-1]["code"] != ancien:  # un nouveau code remplace le précédent
+        assert client.post("/api/ceei/2fa", json={"code": ancien}).status_code == 401
+
+
+def test_envoi_du_code_impossible(client, admin, monkeypatch):
+    from app import mailer
+
+    monkeypatch.setattr(mailer, "deliver_login_code", lambda *a: False)
+    res = client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP})
+    assert res.status_code == 503 and res.json()["error"] == "envoi_code_impossible"
+    assert client.cookies.get("ceei_pre") is None
 
 
 def test_cookie_de_session_falsifie(client, admin):
@@ -84,8 +109,6 @@ def test_limitation_des_tentatives_de_mot_de_passe(client, admin):
 
 
 def test_changement_de_mot_de_passe(client, db):
-    import pyotp
-
     from app.manage import change_password, create_admin
 
     _, secret = create_admin(db, "admin@ceei.example", "ancien-mot-de-passe-2027", "A", "B")
@@ -94,4 +117,4 @@ def test_changement_de_mot_de_passe(client, db):
     change_password(db, "Admin@ceei.example", "nouveau-mot-de-passe-2027")
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "ancien-mot-de-passe-2027"}).status_code == 401
     assert client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "nouveau-mot-de-passe-2027"}).status_code == 200
-    assert client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()}).status_code == 200
+    assert client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]}).status_code == 200

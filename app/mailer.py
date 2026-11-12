@@ -105,6 +105,58 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
     return msg
 
 
+def build_login_code(to: str, first_name: str, code: str, minutes: int) -> EmailMessage:
+    """Code de connexion à l'espace CEEI (double authentification par e-mail)."""
+    settings = get_settings()
+    text = f"""Bonjour {first_name},
+
+Votre code de connexion à l'espace CEEI : {code}
+
+Il est valable {minutes} minutes et ne sert qu'une fois.
+Si vous n'êtes pas à l'origine de cette connexion, changez votre mot de passe sans attendre :
+quelqu'un connaît le mot de passe actuel.
+
+Ne communiquez jamais ce code, même à un membre de la CEEI.
+
+Commission Électorale Estudiantine Indépendante — IAI-Togo
+"""
+    html = f"""<!doctype html>
+<html lang="fr"><body style="margin:0;background:#fcfaf6;font-family:Arial,Helvetica,sans-serif;color:#0c1a32">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fffdfa;border:1px solid #dfd7c5;border-radius:12px">
+<tr><td style="background:#08173f;border-radius:12px 12px 0 0;padding:16px 24px;color:#eab444;font-size:12px;letter-spacing:2px;font-weight:bold">CEEI · ESPACE D'ADMINISTRATION</td></tr>
+<tr><td style="padding:24px">
+<p style="margin:0 0 12px">Bonjour {escape(first_name)},</p>
+<p style="margin:0 0 16px">Votre code de connexion :</p>
+<p style="margin:0 0 16px;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#08173f">{escape(code)}</p>
+<p style="margin:0 0 12px;font-size:14px;color:#545e6f">Valable {minutes} minutes, utilisable une seule fois. Ne le communiquez à personne.</p>
+<p style="margin:0;font-size:13px;color:#545e6f">Si vous n'êtes pas à l'origine de cette connexion, changez votre mot de passe sans attendre.</p>
+</td></tr></table></td></tr></table></body></html>"""
+    msg = EmailMessage()
+    msg["Subject"] = f"Code de connexion CEEI : {code}"
+    msg["From"] = settings.mail_from
+    msg["To"] = to
+    msg["Message-ID"] = make_msgid(domain=(settings.smtp_user or "ceei").split("@")[-1])
+    msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
+    return msg
+
+
+def deliver_login_code(to: str, first_name: str, code: str, minutes: int) -> bool:
+    """Envoie le code de connexion. Hors production et sans SMTP configuré, l'affiche dans la console du serveur."""
+    settings = get_settings()
+    if not settings.mail_enabled:
+        if settings.is_production:
+            return False
+        print(f"[développement] Code de connexion CEEI pour {to} : {code}", flush=True)
+        return True
+    try:
+        ((_, error),) = send_all([build_login_code(to, first_name, code, minutes)], pause_seconds=0)
+    except (MailNotConfigured, OSError, smtplib.SMTPException):
+        return False
+    return error is None
+
+
 def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> list[tuple[EmailMessage, str | None]]:
     """Envoie les messages par une seule connexion. Renvoie (message, erreur ou None) pour chacun.
 

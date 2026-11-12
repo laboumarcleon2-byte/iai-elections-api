@@ -80,6 +80,17 @@ def _sign(payload: str) -> str:
     return base64.urlsafe_b64encode(hmac.new(key, payload.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
 
 
+def new_login_code() -> str:
+    """Code de connexion à 6 chiffres envoyé par e-mail."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def login_code_tag(admin_id: str, salt: str, code: str) -> str:
+    """Empreinte du code liée au compte et à cette tentative : sans la clé du serveur, impossible de la
+    retrouver, même en essayant le million de codes possibles."""
+    return _sign(f"code:{admin_id}:{salt}:{code}")
+
+
 def issue_signed(kind: str, subject: str, ttl_seconds: int) -> str:
     """« type.sujet.expiration.aléa.signature » : vérifiable par n'importe quel serveur, infalsifiable."""
     payload = f"{kind}.{subject}.{int(time.time()) + ttl_seconds}.{secrets.token_urlsafe(9)}"

@@ -24,7 +24,7 @@ from app.elections import _aware, current_election, current_round
 from app.mailer import MailNotConfigured, build_invitation, deliver_invitations, send_all
 from app.models import AdminUser, AuditLog, Election, ElectionRound, Position, RoundPosition, Student, VotingToken
 from app.referentiel import POSTES
-from app.security import hash_password, hash_voting_token, new_totp_secret, new_voting_token, totp_uri
+from app.security import hash_password, hash_voting_token, new_totp_secret, new_voting_token
 
 ALL_PERMISSIONS = ["scores", "invitations", "journal", "resultats", "election", "candidatures"]
 
@@ -159,17 +159,15 @@ def main(argv: list[str] | None = None) -> int:
                     print("Les deux saisies diffèrent.", file=sys.stderr)
                     return 1
             try:
-                admin, secret = create_admin(db, args.email, pw, args.prenom, args.nom)
+                admin, _ = create_admin(db, args.email, pw, args.prenom, args.nom)
             except ValueError as exc:
                 print(exc, file=sys.stderr)
                 return 1
             if args.generer_mot_de_passe:
                 print(f"\nMot de passe généré (notez-le dans un gestionnaire de mots de passe) : {pw}")
-            print("\nCompte créé. Ajoutez-le MAINTENANT dans votre application d'authentification")
-            print("(Google Authenticator, Aegis, Microsoft Authenticator…) :")
-            print(f"  Lien à ouvrir ou à transformer en QR code : {totp_uri(secret, admin.email)}")
-            print(f"  Ou clé à saisir à la main : {secret}")
-            print("Le mot de passe et cette clé ne seront plus jamais affichés. Fermez ensuite ce terminal.")
+            print(f"\nCompte créé. À chaque connexion, un code à 6 chiffres sera envoyé à {admin.email}.")
+            if args.generer_mot_de_passe:
+                print("Le mot de passe ne sera plus jamais affiché. Fermez ensuite ce terminal.")
         elif args.cmd == "changer-mot-de-passe":
             if sys.stdin.isatty():
                 pw = getpass.getpass("Nouveau mot de passe (12 caractères minimum, non affiché) : ")

@@ -1,5 +1,6 @@
 """Envoi des invitations, avec un faux serveur SMTP (aucun e-mail réel n'est envoyé)."""
 
+from .conftest import SENT_CODES
 import smtplib
 from datetime import UTC, datetime
 
@@ -9,6 +10,8 @@ from sqlalchemy import select
 from app import mailer
 from app.config import get_settings
 from app.models import VotingToken
+
+VRAI_ENVOI_DU_CODE = mailer.deliver_login_code  # capturée avant toute substitution
 
 
 class FakeSMTP:
@@ -79,13 +82,11 @@ def test_envoi_des_invitations_et_statuts(db, scrutin, smtp):
 
 
 def test_reemission_envoie_le_nouveau_lien(client, db, scrutin, smtp):
-    import pyotp
-
     from app.manage import create_admin
 
     _, secret = create_admin(db, "admin@ceei.example", "un-mot-de-passe-solide-2027", "A", "B")
     client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": "un-mot-de-passe-solide-2027"})
-    client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()})
+    client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]})
     sid = next(r["studentId"] for r in client.get("/api/ceei/invitations").json() if r["email"] == "afi@example.com")
     res = client.post("/api/ceei/reissue", json={"studentId": sid, "reason": "non reçue", "identityVerified": True}).json()
     assert res["emailStatus"] == "envoyee"
@@ -99,3 +100,16 @@ def test_reemission_envoie_le_nouveau_lien(client, db, scrutin, smtp):
 def test_sans_configuration_pas_d_envoi(db, scrutin):
     with pytest.raises(mailer.MailNotConfigured):
         mailer.send_all([])
+
+
+def test_contenu_du_code_de_connexion(smtp):
+    msg = mailer.build_login_code("admin@ceei.example", "Marc", "042917", 10)
+    text = msg.get_body(("plain",)).get_content()
+    assert "042917" in text and "10 minutes" in text and "Ne communiquez jamais ce code" in text
+    assert msg["To"] == "admin@ceei.example"
+
+
+def test_envoi_reel_du_code_via_smtp(smtp):
+    # Fonction d'origine (les autres tests la remplacent par une capture) et faux serveur SMTP.
+    assert VRAI_ENVOI_DU_CODE("admin@ceei.example", "Marc", "123456", 10) is True
+    assert smtp.sent[-1]["Subject"] == "Code de connexion CEEI : 123456"

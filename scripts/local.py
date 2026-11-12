@@ -76,7 +76,7 @@ def preparer(ouvert: bool) -> None:
         db.commit()
 
         password = secrets.token_urlsafe(12)
-        _, totp = create_admin(db, "admin@ceei.test", password, "Admin", "TEST")
+        create_admin(db, "admin@ceei.test", password, "Admin", "TEST")
 
         from app.elections import current_round
 
@@ -95,9 +95,9 @@ def preparer(ouvert: bool) -> None:
     print("\nCompte administrateur de TEST (base locale uniquement) :")
     print("  E-mail       : admin@ceei.test")
     print(f"  Mot de passe : {password}")
-    print(f"  Clé TOTP     : {totp}  (à ajouter dans l'application d'authentification)")
+    print("  Code à 6 chiffres : affiché dans la console du serveur local à chaque connexion (pas d'e-mail ici).")
     # Copie dans rapports/ (exclu de Git) pour les tests automatisés ; compte fictif, base locale seulement.
-    (ROOT / "rapports" / "compte-test-local.txt").write_text(f"admin@ceei.test\n{password}\n{totp}\n", encoding="utf-8")
+    (ROOT / "rapports" / "compte-test-local.txt").write_text(f"admin@ceei.test\n{password}\n", encoding="utf-8")
 
 
 def serveur() -> None:

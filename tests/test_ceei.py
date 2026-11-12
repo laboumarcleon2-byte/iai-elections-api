@@ -1,7 +1,7 @@
+from .conftest import SENT_CODES
 import base64
 from datetime import UTC, datetime, timedelta
 
-import pyotp
 import pytest
 from sqlalchemy import select
 
@@ -19,7 +19,7 @@ PNG = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00"
 def admin_client(client, db, scrutin):
     _, secret = create_admin(db, "admin@ceei.example", MDP, "Mawuena", "Adzogble")
     client.post("/api/ceei/login", json={"email": "admin@ceei.example", "password": MDP})
-    assert client.post("/api/ceei/2fa", json={"code": pyotp.TOTP(secret).now()}).status_code == 200
+    assert client.post("/api/ceei/2fa", json={"code": SENT_CODES[-1]["code"]}).status_code == 200
     return client
 
 
