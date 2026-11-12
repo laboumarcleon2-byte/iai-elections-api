@@ -220,3 +220,10 @@ def test_liens_csv_jamais_envoyes_comptes_a_envoyer(admin_ceei, db, scrutin, smt
     assert admin_ceei.post("/api/vote/session", json={"token": ancien}).status_code == 401
     actifs = db.scalars(select(VotingToken).where(VotingToken.revoked_at.is_(None))).all()
     assert len(actifs) == 3 and {t.email_status for t in actifs} == {"envoyee"}
+
+
+def test_mention_donnees_personnelles_dans_l_invitation(smtp):
+    msg = mailer.build_invitation("a@example.com", "Afi", "JETON", "Élections 2027", 1, datetime(2027, 3, 3, 18, 0, tzinfo=UTC))
+    for part in (msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()):
+        assert "2019-014" in part and "https://vote.example/donnees-personnelles" in part
+        assert "3 mois" in part and "secret" in part

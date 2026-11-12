@@ -59,6 +59,7 @@ def build_invitation(
         else f"Le {tour} de l'{election_title[0].lower() + election_title[1:]} est ouvert sur la plateforme IAI-Togo Élections."
     )
     cloture = format_date(closes_at)
+    privacy_url = f"{settings.frontend_url.rstrip('/')}/donnees-personnelles"
 
     text = f"""Bonjour {first_name},
 
@@ -75,6 +76,13 @@ vérifier le récapitulatif, puis confirmer.
 
 La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.
 En cas de problème, contactez la CEEI.
+
+Vos données personnelles (nom, prénoms, e-mail, téléphone, filière, niveau) servent uniquement
+à organiser ce scrutin (loi n° 2019-014 du 29 octobre 2019). Votre vote reste secret : il n'est
+jamais relié à votre nom. Les liens de vote sont supprimés à la clôture du tour, les données des
+étudiants au plus tard 3 mois après les résultats définitifs. Vous pouvez consulter ou faire
+corriger vos informations auprès de la CEEI ({settings.smtp_user or "CEEI"}).
+Détails : {privacy_url}
 
 Commission Électorale Estudiantine Indépendante — IAI-Togo
 """
@@ -100,7 +108,12 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
 <p style="margin:0;font-size:13px;color:#545e6f">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br><span style="word-break:break-all">{escape(link)}</span></p>
 </td></tr>
 <tr><td style="padding:16px 24px;border-top:1px solid #dfd7c5;font-size:12px;color:#545e6f">
-La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.<br>
+La CEEI ne vous demandera jamais votre mot de passe ni d'informations bancaires.<br><br>
+<strong>Données personnelles.</strong> Vos nom, prénoms, e-mail, téléphone, filière et niveau servent uniquement à organiser
+ce scrutin (loi n° 2019-014 du 29 octobre 2019). Votre vote reste secret : il n'est jamais relié à votre nom. Les liens de
+vote sont supprimés à la clôture du tour, les données des étudiants au plus tard 3 mois après les résultats définitifs.
+Vous pouvez consulter ou faire corriger vos informations auprès de la CEEI.
+<a href="{escape(privacy_url)}" style="color:#545e6f">En savoir plus</a><br><br>
 Commission Électorale Estudiantine Indépendante — IAI-Togo
 </td></tr>
 </table></td></tr></table></body></html>"""
