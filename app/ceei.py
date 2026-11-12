@@ -460,7 +460,7 @@ def confirm(db: Session, admin: AdminUser, action: str, opens_at: datetime | Non
         db.add_all(RoundPosition(round_id=r2.id, position_id=p) for p in need.position_ids)
         db.add_all(RoundCandidate(round_id=r2.id, candidate_id=uuid.UUID(c)) for c in need.candidate_ids)
         titles = ", ".join(db.get(Position, p).title for p in need.position_ids)
-        log(db, who, "Second tour organisé", f"Postes : {titles}. Tous les électeurs éligibles recevront une nouvelle invitation (§8.2).")
+        log(db, who, "Second tour organisé", f"Postes : {titles}. Tous les électeurs éligibles recevront une nouvelle invitation.")
     else:
         raise ActionError("action_inconnue", 422)
     db.commit()
