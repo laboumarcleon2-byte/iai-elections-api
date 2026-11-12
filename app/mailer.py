@@ -13,12 +13,28 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import make_msgid
 from html import escape
+from pathlib import Path
 
 from app.config import get_settings
 
 LOME = UTC  # heure du Togo = UTC+0, sans heure d'été (§17.5)
 JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+
+
+# Logo de la CEEI intégré au message (pièce jointe « en ligne », référencée par cid:) : il s'affiche
+# sans que la messagerie aille chercher une image sur Internet, donc même hors connexion au site.
+LOGO_PNG = (Path(__file__).parent / "assets" / "logo-email.png").read_bytes()
+LOGO_CID = "logo-ceei@iai-togo-elections"
+LOGO_HTML = (
+    f'<img src="cid:{LOGO_CID}" width="72" height="72" alt="Logo de la CEEI" '
+    'style="display:block;margin:0 auto 12px;width:72px;height:72px;border:0">'
+)
+
+
+def _attach_logo(msg: EmailMessage) -> None:
+    html_part = msg.get_payload()[1]  # multipart/alternative : [texte, html]
+    html_part.add_related(LOGO_PNG, maintype="image", subtype="png", cid=f"<{LOGO_CID}>")
 
 
 class MailNotConfigured(RuntimeError):
@@ -75,7 +91,8 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fcfaf6;padding:24px 12px">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fffdfa;border:1px solid #dfd7c5;border-radius:12px">
-<tr><td style="background:#08173f;border-radius:12px 12px 0 0;padding:20px 24px;color:#fbf4e6">
+<tr><td align="center" style="background:#08173f;border-radius:12px 12px 0 0;padding:20px 24px;color:#fbf4e6">
+{LOGO_HTML}
 <div style="font-size:12px;letter-spacing:2px;color:#eab444;font-weight:bold">CEEI · IAI-TOGO ÉLECTIONS</div>
 <div style="font-size:20px;font-weight:bold;margin-top:6px">{escape(election_title)}</div>
 </td></tr>
@@ -102,6 +119,7 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
     msg["Message-ID"] = make_msgid(domain=(settings.smtp_user or "ceei").split("@")[-1])
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
+    _attach_logo(msg)
     return msg
 
 
@@ -124,7 +142,7 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
 <html lang="fr"><body style="margin:0;background:#fcfaf6;font-family:Arial,Helvetica,sans-serif;color:#0c1a32">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fffdfa;border:1px solid #dfd7c5;border-radius:12px">
-<tr><td style="background:#08173f;border-radius:12px 12px 0 0;padding:16px 24px;color:#eab444;font-size:12px;letter-spacing:2px;font-weight:bold">CEEI · ESPACE D'ADMINISTRATION</td></tr>
+<tr><td align="center" style="background:#08173f;border-radius:12px 12px 0 0;padding:16px 24px;color:#eab444;font-size:12px;letter-spacing:2px;font-weight:bold">{LOGO_HTML}CEEI · ESPACE D'ADMINISTRATION</td></tr>
 <tr><td style="padding:24px">
 <p style="margin:0 0 12px">Bonjour {escape(first_name)},</p>
 <p style="margin:0 0 16px">Votre code de connexion :</p>
@@ -139,6 +157,7 @@ Commission Électorale Estudiantine Indépendante — IAI-Togo
     msg["Message-ID"] = make_msgid(domain=(settings.smtp_user or "ceei").split("@")[-1])
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
+    _attach_logo(msg)
     return msg
 
 
