@@ -136,7 +136,12 @@ class Candidate(TimestampMixin, Base):
     """Candidature (§5.3, §5.4). Rattachée à la fiche étudiant quand elle existe."""
 
     __tablename__ = "candidates"
-    __table_args__ = (CheckConstraint(COMBO_FILIERE_NIVEAU, name="ck_candidates_filiere_niveau"),)
+    __table_args__ = (
+        CheckConstraint(COMBO_FILIERE_NIVEAU, name="ck_candidates_filiere_niveau"),
+        # Un étudiant ne se présente qu'à un seul poste par élection (§5.4).
+        Index("uq_candidate_student", "election_id", "student_id", unique=True,
+              postgresql_where=text("student_id IS NOT NULL"), sqlite_where=text("student_id IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     election_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("elections.id", ondelete="CASCADE"))

@@ -69,10 +69,18 @@ def preparer(ouvert: bool) -> None:
         report = read_files(sorted(exemple.glob("*.xlsx")))
         apply_ceei_members(report, read_ceei_members(exemple / "membres-ceei.txt"))
         save(report, db, actor="Script de test local")
+        # Candidats rattachés à des étudiants fictifs de la liste (hors CEEI), un poste chacun (§5.4).
+        from sqlalchemy import select
+
+        from app.models import Student
+
+        electeurs = iter(db.scalars(select(Student).where(Student.is_ceei_member.is_(False)).order_by(Student.email)).all())
         for poste, liste in CANDIDATS.items():
-            for first, last, filiere, niveau, slogan in liste:
-                db.add(Candidate(election_id=election.id, position_id=poste, first_name=first, last_name=last, filiere=filiere,
-                                 niveau=niveau, slogan=slogan, programme=["Proposition fictive n° 1", "Proposition fictive n° 2"]))
+            for *_, slogan in liste:
+                st = next(electeurs)
+                db.add(Candidate(election_id=election.id, position_id=poste, student_id=st.id, first_name=st.first_names,
+                                 last_name=st.last_name, filiere=st.filiere, niveau=st.niveau, slogan=slogan,
+                                 programme=["Proposition fictive n° 1", "Proposition fictive n° 2"]))
         db.commit()
 
         password = secrets.token_urlsafe(12)

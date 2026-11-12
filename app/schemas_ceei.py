@@ -50,6 +50,20 @@ class AuditEntryOut(CamelModel):
 
 class AdminCandidateOut(CandidateOut):
     withdrawn: bool
+    student_id: str | None = None
+
+
+class StudentPickOut(CamelModel):
+    """Étudiant proposé lors de la saisie d'une candidature (liste électorale uniquement)."""
+
+    id: str
+    last_name: str
+    first_names: str
+    email: str
+    filiere: str
+    niveau: str
+    # Poste auquel il est déjà candidat dans cette élection, sinon None.
+    candidate_for: str | None = None
 
 
 class RoundSummaryOut(CamelModel):
@@ -115,12 +129,12 @@ class ReissueIn(CamelModel):
 
 
 class CandidateIn(CamelModel):
+    """Candidature : l'étudiant est choisi dans la liste électorale (§5.4) ; son nom, sa filière et son
+    niveau viennent de sa fiche, jamais d'une saisie libre."""
+
     id: str | None = Field(default=None, max_length=40)
+    student_id: str = Field(max_length=40)
     position_id: str = Field(max_length=40)
-    first_name: str = Field(max_length=80)
-    last_name: str = Field(max_length=80)
-    filiere: str = Field(max_length=8)
-    niveau: str = Field(max_length=16)
     slogan: str = Field(default="", max_length=120)
     programme: list[str] = Field(default_factory=list, max_length=20)
     # Absent : photo inchangée ; null : photo retirée ; texte : nouvelle photo (data URL).

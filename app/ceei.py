@@ -57,6 +57,7 @@ from app.schemas_ceei import (
     RoundSummaryOut,
     ScoresOut,
     SecondRoundNeedOut,
+    StudentPickOut,
 )
 from app.security import hash_voting_token, new_voting_token
 
@@ -229,29 +230,75 @@ def candidacies_editable(db: Session) -> bool:
     return bool(r and r.number == 1 and round_status(r) == "a_venir")
 
 
+def search_students(db: Session, q: str, limit: int = 20) -> list[StudentPickOut]:
+    """Étudiants de la liste électorale (hors membres de la CEEI) dont le nom, les prénoms ou l'e-mail
+    contiennent le texte cherché ; indique s'ils sont déjà candidats dans l'élection en cours."""
+    election, _ = _context(db)
+    query = select(Student).where(Student.is_ceei_member.is_(False))
+    for word in q.split()[:4]:
+        like = f"%{word}%"
+        query = query.where(Student.last_name.ilike(like) | Student.first_names.ilike(like) | Student.email.ilike(like))
+    students = db.scalars(query.order_by(Student.last_name, Student.first_names).limit(limit)).all()
+    taken = {
+        sid: title
+        for sid, title in db.execute(
+            select(Candidate.student_id, Position.title)
+            .join(Position, Position.id == Candidate.position_id)
+            .where(Candidate.election_id == election.id, Candidate.student_id.in_([st.id for st in students]))
+        )
+    }
+    return [
+        StudentPickOut(
+            id=str(st.id), last_name=st.last_name, first_names=st.first_names, email=st.email,
+            filiere=st.filiere, niveau=st.niveau, candidate_for=taken.get(st.id),
+        )
+        for st in students
+    ]
+
+
 def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
+    """Candidature rattachée à un étudiant de la liste électorale (§5.4) : identité, filière et niveau
+    viennent de sa fiche ; un membre de la CEEI ne peut pas être candidat ; un seul poste par élection."""
     if not candidacies_editable(db):
         raise ActionError("verrouille", 423)
     election, _ = _context(db)
-    first, last = data.first_name.strip(), data.last_name.strip().upper()
-    if not first or not last or db.get(Position, data.position_id) is None or not is_valid_combo(data.filiere, data.niveau):
+    if db.get(Position, data.position_id) is None:
         raise ActionError("invalide", 422)
+    try:
+        student = db.get(Student, uuid.UUID(data.student_id))
+    except ValueError:
+        student = None
+    if student is None:
+        raise ActionError("etudiant_introuvable", 422)
+    if student.is_ceei_member:
+        raise ActionError("membre_ceei", 422)
+    if not is_valid_combo(student.filiere, student.niveau):
+        raise ActionError("invalide", 422)
+    current = _uuid(data.id) if data.id else None
+    same_student = select(Candidate).where(Candidate.election_id == election.id, Candidate.student_id == student.id)
+    if current:
+        same_student = same_student.where(Candidate.id != current)
+    if db.scalar(same_student) is not None:
+        raise ActionError("deja_candidat", 409)
     photo_changed = data.photo_url != "__inchangee__"
     if photo_changed and data.photo_url and not valid_photo(data.photo_url):
         raise ActionError("photo_invalide", 422)
+    first = student.first_names.strip()
+    last = student.last_name.strip().upper()
     fields = dict(
+        student_id=student.id,
         position_id=data.position_id,
         first_name=first,
         last_name=last,
-        filiere=data.filiere,
-        niveau=data.niveau,
+        filiere=student.filiere,
+        niveau=student.niveau,
         slogan=data.slogan.strip(),
         programme=[line.strip()[:160] for line in data.programme if line.strip()][:8],
     )
     if photo_changed:
         fields["photo_url"] = data.photo_url or None
-    if data.id:
-        c = db.get(Candidate, _uuid(data.id))
+    if current:
+        c = db.get(Candidate, current)
         if c is None or c.election_id != election.id:
             raise ActionError("introuvable", 404)
         for k, v in fields.items():
@@ -260,7 +307,11 @@ def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
     else:
         db.add(Candidate(election_id=election.id, **fields))
         log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} — {db.get(Position, data.position_id).title}")
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # deux enregistrements simultanés pour le même étudiant
+        db.rollback()
+        raise ActionError("deja_candidat", 409) from None
 
 
 def set_withdrawn(db: Session, admin: AdminUser, candidate_id: str, withdrawn: bool) -> None:
@@ -299,7 +350,10 @@ def election_admin(db: Session) -> ElectionAdminOut:
             for r in rounds
         ],
         positions=[position_out(p) for p in db.scalars(select(Position).order_by(Position.sort_order))],
-        candidates=[AdminCandidateOut(**candidate_out(c).model_dump(), withdrawn=c.withdrawn) for c in candidates],
+        candidates=[
+            AdminCandidateOut(**candidate_out(c).model_dump(), withdrawn=c.withdrawn, student_id=str(c.student_id) if c.student_id else None)
+            for c in candidates
+        ],
         editable=candidacies_editable(db),
         suspended_at=_aware(rounds[-1].suspended_at) if rounds and rounds[-1].suspended_at else None,
     )

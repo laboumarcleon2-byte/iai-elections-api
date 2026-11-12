@@ -110,29 +110,60 @@ def test_scores_figes_pendant_le_quart_d_heure(db, admin_client, scrutin, monkey
 # ---------------------------------------------------------------- Candidatures
 
 
-def test_candidatures_verrouillees_pendant_le_scrutin(admin_client):
-    res = admin_client.post("/api/ceei/candidates", json={"positionId": "caca", "firstName": "A", "lastName": "B", "filiere": "TC", "niveau": "Licence 1"})
-    assert res.status_code == 423 and res.json()["detail"] == "verrouille"
+def etudiant(db, email):
+    from app.models import Student
+
+    return str(db.scalar(select(Student.id).where(Student.email == email)))
+
+
+def test_candidatures_verrouillees_pendant_le_scrutin(admin_client, db):
+    res = admin_client.post("/api/ceei/candidates", json={"positionId": "caca", "studentId": etudiant(db, "afi@example.com")})
+    assert res.status_code == 423 and res.json()["error"] == "verrouille"
 
 
 def test_ajout_modification_photo_et_retrait(admin_client, db, scrutin):
     set_phase(db, scrutin, "a_venir")
-    base = {"positionId": "caca", "firstName": "eyram", "lastName": "zinsou", "filiere": "GLSI", "niveau": "Licence 3", "slogan": "Une IAI qui vibre"}
-    assert admin_client.post("/api/ceei/candidates", json={**base, "filiere": "TC", "niveau": "Licence 3"}).json()["detail"] == "invalide"
-    assert admin_client.post("/api/ceei/candidates", json={**base, "photoUrl": "data:image/svg+xml;base64,PHN2Zy8+"}).json()["detail"] == "photo_invalide"
+    base = {"positionId": "caca", "studentId": etudiant(db, "kossi@example.com"), "slogan": "Une IAI qui vibre"}
+    assert admin_client.post("/api/ceei/candidates", json={**base, "photoUrl": "data:image/svg+xml;base64,PHN2Zy8+"}).json()["error"] == "photo_invalide"
     assert admin_client.post("/api/ceei/candidates", json={**base, "photoUrl": PNG}).status_code == 200
 
     view = admin_client.get("/api/ceei/election").json()
     assert view["editable"] is True and len(view["positions"]) == 8
-    c = next(x for x in view["candidates"] if x["lastName"] == "ZINSOU")
+    c = next(x for x in view["candidates"] if x["lastName"] == "AGBEKO")
+    # Identité, filière et niveau viennent de la fiche étudiant, pas d'une saisie libre.
+    assert (c["firstName"], c["filiere"], c["niveau"], c["studentId"]) == ("Kossi", "GLSI", "Licence 3", base["studentId"])
     assert c["photoUrl"] == PNG and c["withdrawn"] is False
 
     # Modification sans toucher à la photo, puis retrait.
     assert admin_client.post("/api/ceei/candidates", json={**base, "id": c["id"], "slogan": "Créer ensemble"}).status_code == 200
     assert admin_client.post("/api/ceei/candidates/withdraw", json={"id": c["id"], "withdrawn": True}).status_code == 200
-    c = next(x for x in admin_client.get("/api/ceei/election").json()["candidates"] if x["lastName"] == "ZINSOU")
+    c = next(x for x in admin_client.get("/api/ceei/election").json()["candidates"] if x["lastName"] == "AGBEKO")
     assert (c["slogan"], c["photoUrl"], c["withdrawn"]) == ("Créer ensemble", PNG, True)
-    assert all(x["lastName"] != "ZINSOU" for x in admin_client.get("/api/election").json()["candidates"])
+    assert all(x["lastName"] != "AGBEKO" for x in admin_client.get("/api/election").json()["candidates"])
+
+
+def test_conditions_de_candidature(admin_client, db, scrutin):
+    set_phase(db, scrutin, "a_venir")
+    post = lambda **kw: admin_client.post("/api/ceei/candidates", json={"positionId": "secretaire", **kw})  # noqa: E731
+    # Un membre de la CEEI ne peut pas être candidat.
+    assert post(studentId=etudiant(db, "essi@example.com")).json()["error"] == "membre_ceei"
+    # L'étudiant doit exister dans la liste électorale.
+    assert post(studentId="00000000-0000-0000-0000-000000000000").json()["error"] == "etudiant_introuvable"
+    # Un seul poste par élection, même en changeant de poste.
+    yao = etudiant(db, "yao@example.com")
+    assert post(studentId=yao).status_code == 200
+    res = admin_client.post("/api/ceei/candidates", json={"positionId": "tresorier", "studentId": yao})
+    assert res.status_code == 409 and res.json()["error"] == "deja_candidat"
+
+
+def test_recherche_d_etudiants(admin_client, db, scrutin):
+    set_phase(db, scrutin, "a_venir")
+    admin_client.post("/api/ceei/candidates", json={"positionId": "caca", "studentId": etudiant(db, "afi@example.com")})
+    tous = admin_client.get("/api/ceei/students").json()
+    assert {e["email"] for e in tous} == {"kossi@example.com", "afi@example.com", "yao@example.com"}  # sans le membre de la CEEI
+    (afi,) = admin_client.get("/api/ceei/students", params={"q": "mensah afi"}).json()
+    assert afi["candidateFor"] == "Chargé(e) des activités culturelles et artistiques (CACA)"
+    assert admin_client.get("/api/ceei/students", params={"q": "lawson"}).json() == []
 
 
 # ---------------------------------------------------------------- Résultats, publication, second tour

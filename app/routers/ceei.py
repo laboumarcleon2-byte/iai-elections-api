@@ -25,6 +25,7 @@ from app.schemas_ceei import (
     ReissueIn,
     RoundResultsOut,
     ScoresOut,
+    StudentPickOut,
     WithdrawIn,
 )
 
@@ -125,3 +126,9 @@ def schedule(body: ScheduleIn, db: Session = Depends(get_db), admin: AdminUser =
     """Dates d'ouverture et de clôture du tour en cours (avant son ouverture)."""
     run(ceei.schedule, db, admin, body.opens_at, body.closes_at)
     return {"ok": True}
+
+
+@router.get("/students", response_model=list[StudentPickOut], **OUT)
+def students(q: str = "", db: Session = Depends(get_db), _: AdminUser = Depends(require("candidatures"))):
+    """Recherche d'un étudiant de la liste électorale pour une candidature (§5.4)."""
+    return run(ceei.search_students, db, q[:80])
