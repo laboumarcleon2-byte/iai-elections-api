@@ -188,7 +188,7 @@ def reissue(db: Session, admin: AdminUser, student_id: str, reason: str) -> str:
         db,
         name_of(admin),
         "Réémission d'invitation",
-        f"Tour {r.number} — {student.first_names} {student.last_name}, identité vérifiée. Motif : {reason or 'non précisé'}. Ancien jeton révoqué.",
+        f"Tour {r.number} : {student.first_names} {student.last_name}, identité vérifiée. Motif : {reason or 'non précisé'}. Ancien jeton révoqué.",
     )
     db.commit()
     return token
@@ -334,7 +334,7 @@ def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
         log(db, name_of(admin), "Modification d'une candidature", f"{first} {last}")
     else:
         db.add(Candidate(election_id=election.id, **fields))
-        log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} — {db.get(Position, data.position_id).title}")
+        log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} ({db.get(Position, data.position_id).title})")
     try:
         db.commit()
     except IntegrityError:  # deux enregistrements simultanés pour le même étudiant
@@ -794,7 +794,7 @@ def create_election(db: Session, admin: AdminUser, data) -> None:
         db,
         name_of(admin),
         "Création de l'élection",
-        f"{election.title} ({election.year}) — tour 1 du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} ; {len(ids)} poste(s).",
+        f"{election.title} ({election.year}), tour 1 du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} ; {len(ids)} poste(s).",
     )
     db.commit()
 

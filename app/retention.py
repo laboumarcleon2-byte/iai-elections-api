@@ -2,7 +2,7 @@
 
 - liens de vote (jetons) : supprimés à la clôture du tour ;
 - étudiants, registre de participation : supprimés à la fin du délai de recours (résultats définitifs),
-  au plus tard 3 mois après — sur action de l'administrateur CEEI, ou automatiquement passé ce délai ;
+  au plus tard 3 mois après, sur action de l'administrateur CEEI, ou automatiquement passé ce délai ;
 - bulletins anonymes et résultats : conservés (nombre d'inscrits figé à la publication) ;
 - journal d'audit : 12 mois, puis supprimé.
 """

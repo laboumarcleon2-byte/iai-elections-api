@@ -19,7 +19,7 @@ settings = get_settings()
 settings.check_production()
 
 app = FastAPI(
-    title="IAI-Togo Élections — API",
+    title="IAI-Togo Élections API",
     version="0.1.0",
     # La documentation interactive n'est pas exposée en production.
     docs_url=None if settings.is_production else "/api/docs",

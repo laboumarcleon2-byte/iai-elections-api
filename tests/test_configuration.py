@@ -64,14 +64,14 @@ def test_controles_de_saisie(admin_client, db, scrutin):  # noqa: F811
 
 def test_parametres_modifiables_avant_ouverture(admin_client, db, scrutin):  # noqa: F811
     set_phase(db, scrutin, "a_venir")
-    body = {"title": "Élections 2027 — Comité des étudiants", "description": "Texte revu.", "positionIds": ["secretaire", "caca"]}
+    body = {"title": "Élections 2027, Comité des étudiants", "description": "Texte revu.", "positionIds": ["secretaire", "caca"]}
     # Le poste de président a des candidats : il ne peut pas être retiré.
     assert admin_client.post("/api/ceei/election/settings", json=body).json()["error"] == "candidats_sur_poste"
     body["positionIds"] = ["president", "secretaire"]
     assert admin_client.post("/api/ceei/election/settings", json=body).status_code == 200
     r = scrutin["round"]
     assert {rp.position_id for rp in db.scalars(select(RoundPosition).where(RoundPosition.round_id == r.id))} == {"president", "secretaire"}
-    assert admin_client.get("/api/election").json()["election"]["title"] == "Élections 2027 — Comité des étudiants"
+    assert admin_client.get("/api/election").json()["election"]["title"] == "Élections 2027, Comité des étudiants"
     # Une candidature ne peut viser qu'un poste soumis au vote.
     from app.models import Student
 

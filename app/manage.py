@@ -59,7 +59,7 @@ def init_election(db: Session, year: int, opens_at: datetime, closes_at: datetim
         db.add_all(RoundPosition(round_id=r1.id, position_id=p["id"]) for p in POSTES)
     else:
         r1.opens_at, r1.closes_at = opens_at, closes_at
-    db.add(AuditLog(actor="Administrateur technique", action="Configuration de l'élection", detail=f"{election.title} — tour 1 du {opens_at:%d/%m/%Y %H:%M} au {closes_at:%d/%m/%Y %H:%M}."))
+    db.add(AuditLog(actor="Administrateur technique", action="Configuration de l'élection", detail=f"{election.title}, tour 1 du {opens_at:%d/%m/%Y %H:%M} au {closes_at:%d/%m/%Y %H:%M}."))
     db.commit()
     return election
 
