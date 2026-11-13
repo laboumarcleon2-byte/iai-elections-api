@@ -90,3 +90,16 @@ def test_election_sans_tour_remplacable(admin_client, db, scrutin):  # noqa: F81
         db.delete(r)
     db.commit()
     assert nouvelle(admin_client).status_code == 200
+
+
+def test_incidents_limites_a_l_election_en_cours(admin_client, db, scrutin):  # noqa: F811
+    # Une annulation inscrite au journal avant la création de l'élection (élection précédente) n'apparaît pas.
+    from app.models import AuditLog
+
+    election = db.scalars(select(Election)).one()
+    avant = election.created_at - timedelta(days=1)
+    db.add(AuditLog(at=avant, actor="X", action="Annulation du tour", detail="Tour 1 annulé (ancienne élection)."))
+    db.commit()
+    assert admin_client.post("/api/ceei/incident", json={"action": "suspendre", "reason": "Coupure réseau"}).status_code in (200, 409)
+    incidents = admin_client.get("/api/ceei/results").json()["incidents"]
+    assert all("ancienne élection" not in e["detail"] for e in incidents)
