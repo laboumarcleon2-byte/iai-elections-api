@@ -136,24 +136,28 @@ sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet envi
 
 ### Railway (cible)
 
-Trois services Railway dans le même projet, tous avec **Root Directory = `backend`** :
+Projet Railway `grand-intuition`, décrit en code dans [`.railway/railway.ts`](.railway/railway.ts) (Infrastructure
+as Code ; `railway.json` est déprécié et ignoré par les nouveaux services). Déploiement depuis le dépôt GitHub
+`laboumarcleon2-byte/iai-elections-api`, branche `main`, région `europe-west4` (près de Neon).
 
-| Service | Fichier de config (Settings → Config-as-code) | Rôle |
-|---|---|---|
-| `api` | `/backend/railway.json` | migrations (`alembic upgrade head`) puis `uvicorn` sur `$PORT`, contrôle de santé `/api/sante` |
-| `cron-relance` | `/backend/railway.cron-relance.json` | chaque jour 7 h UTC : `/api/taches/relance-invitations` |
-| `cron-conservation` | `/backend/railway.cron-conservation.json` | chaque jour 3 h UTC : `/api/taches/conservation` |
+| Service | Rôle |
+|---|---|
+| `api` | migrations (`alembic upgrade head`) puis `uvicorn` sur `$PORT`, contrôle de santé `/api/sante`. Domaine : `api-production-7eaa7fbe.up.railway.app` |
+| `cron-relance` | chaque jour 7 h UTC : `/api/taches/relance-invitations` |
+| `cron-conservation` | chaque jour 3 h UTC : `/api/taches/conservation` |
 
-Variables du service `api` : `DATABASE_URL` (Neon, adresse « pooled »), `DATABASE_URL_DIRECT` (Neon, adresse
-directe, pour les migrations), `SESSION_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`,
-`FRONTEND_URL`, `CORS_ORIGINS`, `ENVIRONMENT=production`, `CRON_SECRET`, `RELAY_SECRET` (32 caractères minimum ;
-l'API refuse de démarrer en production sans lui, hors Vercel).
-Variables des deux services cron : `CRON_SECRET=${{api.CRON_SECRET}}` et
-`API_PUBLIC_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}`.
+Modifier l'infrastructure : éditer `.railway/railway.ts`, puis `railway config plan` (aperçu) et
+`railway config apply`. Première fois : `npm install` dans `.railway/` (SDK `railway`). Sous Git Bash, lancer la CLI
+avec `_="<chemin de railway.exe>"` : le SDK vérifie la version de la CLI via cette variable.
 
-Région : la plus proche de la base Neon (Europe). Python 3.12 (fichier `.python-version`).
-Déploiement : dépôt GitHub relié, ou `railway up` depuis `backend/` (`.railwayignore` exclut `.env` et les données
-d'étudiants). Côté frontend (Vercel), mettre `API_URL=https://<domaine railway>/api` et **le même**
+Variables du service `api` : `ENVIRONMENT`, `FRONTEND_URL` et `CORS_ORIGINS` sont dans `railway.ts`. Les **secrets**
+n'y sont jamais écrits (`preserve()`) : ils se saisissent avec `railway variables --service api --set "NOM=valeur"`.
+`DATABASE_URL` (Neon, adresse « pooled »), `DATABASE_URL_DIRECT` (Neon, adresse directe, pour les migrations),
+`SESSION_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, `CRON_SECRET`, `RELAY_SECRET`
+(32 caractères minimum ; l'API refuse de démarrer en production sans lui, hors Vercel).
+Les services cron reçoivent `CRON_SECRET` et `API_PUBLIC_URL` (domaine de l'API) par référence au service `api`.
+
+Côté frontend (Vercel), mettre `API_URL=https://api-production-7eaa7fbe.up.railway.app/api` et **le même**
 `RELAY_SECRET` que l'API, puis redéployer.
 
 Adresse IP des visiteurs (limitation anti-abus) : le relais Next.js (`frontend/src/proxy.ts`) joint à chaque appel

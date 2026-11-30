@@ -25,3 +25,6 @@ rapports/
 # Sauvegardes chiffrées et restaurations de contrôle : jamais dans Git
 sauvegardes/
 *.iaibak
+
+# SDK Railway (IaC) installé dans .railway/
+.railway/node_modules/

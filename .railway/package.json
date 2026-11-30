@@ -1,0 +1,8 @@
+{
+  "name": "iai-elections-railway-config",
+  "private": true,
+  "description": "Configuration Railway (IaC) du backend : SDK utilisé par railway config plan/apply.",
+  "devDependencies": {
+    "railway": "^3.19.1"
+  }
+}

@@ -21,7 +21,9 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0] not in TACHES:
         print(f"Usage : tache_planifiee.py {{{'|'.join(TACHES)}}}", file=sys.stderr)
         return 2
-    base = os.environ.get("API_PUBLIC_URL", "").rstrip("/")
+    base = os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/")
+    if base and "://" not in base:  # Railway fournit le domaine seul (RAILWAY_PUBLIC_DOMAIN)
+        base = f"https://{base}"
     secret = os.environ.get("CRON_SECRET", "")
     if not base or not secret:
         print("API_PUBLIC_URL et CRON_SECRET doivent être définies.", file=sys.stderr)
