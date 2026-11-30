@@ -136,13 +136,13 @@ sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet envi
 
 ### Railway (cible)
 
-Projet Railway `grand-intuition`, décrit en code dans [`.railway/railway.ts`](.railway/railway.ts) (Infrastructure
+Projet Railway `skillful-embrace` (compte `laboumarcleon2-byte`), décrit en code dans [`.railway/railway.ts`](.railway/railway.ts) (Infrastructure
 as Code ; `railway.json` est déprécié et ignoré par les nouveaux services). Déploiement depuis le dépôt GitHub
 `laboumarcleon2-byte/iai-elections-api`, branche `main`, région `europe-west4` (près de Neon).
 
 | Service | Rôle |
 |---|---|
-| `api` | migrations (`alembic upgrade head`) puis `uvicorn` sur `$PORT`, contrôle de santé `/api/sante`. Domaine : `api-production-7eaa7fbe.up.railway.app` |
+| `iai-elections-api` | migrations (`alembic upgrade head`) puis `uvicorn` sur `$PORT`, contrôle de santé `/api/sante`. Domaine : `iai-elections-api-production.up.railway.app` |
 | `cron-relance` | chaque jour 7 h UTC : `/api/taches/relance-invitations` |
 | `cron-conservation` | chaque jour 3 h UTC : `/api/taches/conservation` |
 
@@ -151,13 +151,13 @@ Modifier l'infrastructure : éditer `.railway/railway.ts`, puis `railway config 
 avec `_="<chemin de railway.exe>"` : le SDK vérifie la version de la CLI via cette variable.
 
 Variables du service `api` : `ENVIRONMENT`, `FRONTEND_URL` et `CORS_ORIGINS` sont dans `railway.ts`. Les **secrets**
-n'y sont jamais écrits (`preserve()`) : ils se saisissent avec `railway variables --service api --set "NOM=valeur"`.
+n'y sont jamais écrits (`preserve()`) : ils se saisissent avec `railway variables --service iai-elections-api --set "NOM=valeur"`.
 `DATABASE_URL` (Neon, adresse « pooled »), `DATABASE_URL_DIRECT` (Neon, adresse directe, pour les migrations),
-`SESSION_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`, `CRON_SECRET`, `RELAY_SECRET`
+`SESSION_SECRET`, `BREVO_API_KEY` (envoi des e-mails : Railway bloque le SMTP hors offre Pro), `MAIL_FROM` (expéditeur validé dans Brevo), `SMTP_*` (local seulement), `CRON_SECRET`, `RELAY_SECRET`
 (32 caractères minimum ; l'API refuse de démarrer en production sans lui, hors Vercel).
 Les services cron reçoivent `CRON_SECRET` et `API_PUBLIC_URL` (domaine de l'API) par référence au service `api`.
 
-Côté frontend (Vercel), mettre `API_URL=https://api-production-7eaa7fbe.up.railway.app/api` et **le même**
+Côté frontend (Vercel), mettre `API_URL=https://iai-elections-api-production.up.railway.app/api` et **le même**
 `RELAY_SECRET` que l'API, puis redéployer.
 
 Adresse IP des visiteurs (limitation anti-abus) : le relais Next.js (`frontend/src/proxy.ts`) joint à chaque appel

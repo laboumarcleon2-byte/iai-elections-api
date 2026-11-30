@@ -11,7 +11,7 @@ const SITE = "https://iai-togo-elections.vercel.app";
 const REGION = { "europe-west4": 1 };
 
 export default defineRailway(() => {
-  const api = service("api", {
+  const api = service("iai-elections-api", {
     source: github(REPO, { branch: "main" }),
     replicas: REGION,
     deploy: {
@@ -29,7 +29,10 @@ export default defineRailway(() => {
       ENVIRONMENT: "production",
       FRONTEND_URL: SITE,
       CORS_ORIGINS: JSON.stringify([SITE]),
-      // Secrets (saisis avec la CLI, jamais dans Git).
+      // Brevo gratuit : 300 e-mails par jour. Les invitations s'arrêtent à cette limite et reprennent le lendemain.
+      MAIL_DAILY_LIMIT: "290",
+      // Secrets (saisis avec la CLI, jamais dans Git). Railway bloque le SMTP hors offre Pro :
+      // les e-mails partent par l'API HTTPS de Brevo (BREVO_API_KEY), le SMTP ne sert qu'en local.
       DATABASE_URL: preserve(),
       DATABASE_URL_DIRECT: preserve(),
       SESSION_SECRET: preserve(),
@@ -59,7 +62,7 @@ export default defineRailway(() => {
       },
     });
 
-  return project("grand-intuition", {
+  return project("skillful-embrace", {
     resources: [
       api,
       tache("cron-relance", "0 7 * * *", "relance-invitations"), // 7 h UTC : relance des invitations en erreur
