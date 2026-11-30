@@ -134,6 +134,36 @@ sont dans `rapports/` (exclu de Git). L'envoi d'e-mails est coupé dans cet envi
 
 ## Hébergement
 
+### Railway (cible)
+
+Trois services Railway dans le même projet, tous avec **Root Directory = `backend`** :
+
+| Service | Fichier de config (Settings → Config-as-code) | Rôle |
+|---|---|---|
+| `api` | `/backend/railway.json` | migrations (`alembic upgrade head`) puis `uvicorn` sur `$PORT`, contrôle de santé `/api/sante` |
+| `cron-relance` | `/backend/railway.cron-relance.json` | chaque jour 7 h UTC : `/api/taches/relance-invitations` |
+| `cron-conservation` | `/backend/railway.cron-conservation.json` | chaque jour 3 h UTC : `/api/taches/conservation` |
+
+Variables du service `api` : `DATABASE_URL` (Neon, adresse « pooled »), `DATABASE_URL_DIRECT` (Neon, adresse
+directe, pour les migrations), `SESSION_SECRET`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `MAIL_FROM`,
+`FRONTEND_URL`, `CORS_ORIGINS`, `ENVIRONMENT=production`, `CRON_SECRET`, `RELAY_SECRET` (32 caractères minimum ;
+l'API refuse de démarrer en production sans lui, hors Vercel).
+Variables des deux services cron : `CRON_SECRET=${{api.CRON_SECRET}}` et
+`API_PUBLIC_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}`.
+
+Région : la plus proche de la base Neon (Europe). Python 3.12 (fichier `.python-version`).
+Déploiement : dépôt GitHub relié, ou `railway up` depuis `backend/` (`.railwayignore` exclut `.env` et les données
+d'étudiants). Côté frontend (Vercel), mettre `API_URL=https://<domaine railway>/api` et **le même**
+`RELAY_SECRET` que l'API, puis redéployer.
+
+Adresse IP des visiteurs (limitation anti-abus) : le relais Next.js (`frontend/src/proxy.ts`) joint à chaque appel
+`/api/backend/*` l'adresse du visiteur (`x-client-ip`) et `RELAY_SECRET` (`x-relais-secret`). L'API ne croit
+`x-client-ip` que si le secret est bon ; sinon elle lit `x-real-ip`, posé par Railway. `x-forwarded-for` n'est
+jamais lu et `uvicorn` est lancé avec `--no-proxy-headers` : un appel direct ne peut pas choisir son adresse.
+Après la mise en ligne, ouvrir `https://<site>/api/backend/sante` : `votre_ip` doit être votre propre adresse.
+
+### Vercel (ancien hébergement)
+
 - API : https://iai-togo-elections-api.vercel.app (Vercel, région Londres, près de Neon). Variables dans le projet
   Vercel : DATABASE_URL, SESSION_SECRET, SMTP_*, MAIL_FROM, FRONTEND_URL, CORS_ORIGINS, ENVIRONMENT=production,
   CRON_SECRET (tâches planifiées). Déploiement : `npx vercel deploy --prod` depuis `backend/` (`.vercelignore`

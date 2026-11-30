@@ -10,6 +10,7 @@
 import base64
 import hashlib
 import hmac
+import os
 import secrets
 import time
 
@@ -144,13 +145,36 @@ class RateLimiter:
         return True
 
 
+RELAY_SECRET_HEADER = "x-relais-secret"
+RELAY_CLIENT_IP_HEADER = "x-client-ip"
+
+
+def _first(value: str | None) -> str | None:
+    return (value.split(",")[0].strip() or None) if value else None
+
+
 def client_ip(request) -> str:
-    """Adresse IP du visiteur. Derrière Vercel et le relais Next.js, request.client est l'adresse du
-    relais (la même pour tous) : on lit les en-têtes posés par la plateforme, qu'elle réécrit elle-même."""
-    for header in ("x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"):
-        value = request.headers.get(header)
+    """Adresse IP du visiteur, utilisée par la limitation anti-abus.
+
+    Le navigateur passe par le relais Next.js (/api/backend) : vue de l'API, l'adresse est celle du relais,
+    la même pour tous. Le relais transmet donc l'adresse du visiteur dans x-client-ip, avec le secret
+    RELAY_SECRET pour prouver qu'il est bien le relais. Sinon, seuls comptent les en-têtes que la
+    plateforme d'hébergement réécrit elle-même (impossibles à falsifier par un appel direct) :
+    x-vercel-forwarded-for sur Vercel, x-real-ip sur Railway. x-forwarded-for n'est jamais lu :
+    un client peut y ajouter ce qu'il veut.
+    """
+    headers = request.headers
+    secret = get_settings().relay_secret
+    sent = headers.get(RELAY_SECRET_HEADER)
+    if secret and sent and hmac.compare_digest(sent, secret):
+        relayed = _first(headers.get(RELAY_CLIENT_IP_HEADER))
+        if relayed:
+            return relayed
+    trusted = ("x-vercel-forwarded-for", "x-real-ip") if os.environ.get("VERCEL") else ("x-real-ip",)
+    for header in trusted:
+        value = _first(headers.get(header))
         if value:
-            return value.split(",")[0].strip()
+            return value
     return request.client.host if request.client else "inconnu"
 
 

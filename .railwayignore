@@ -1,0 +1,22 @@
+# Jamais envoyé à Railway (railway up) : secrets et données personnelles
+.env
+.env.*
+!.env.example
+donnees/
+rapports/
+*.db
+*.xlsx
+*.xls
+*.csv
+
+# Sauvegardes : jamais envoyées
+sauvegardes/
+*.iaibak
+
+# Inutile en production (alembic/ et scripts/ sont gardés : migrations et tâches planifiées)
+.venv/
+__pycache__/
+.pytest_cache/
+tests/
+requirements-dev.txt
+.vercel/

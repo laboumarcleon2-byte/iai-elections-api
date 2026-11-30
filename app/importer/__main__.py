@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not (args.motif and len(args.motif.strip()) >= 5):
                     print("La liste électorale est déjà validée : ajoutez --motif \"…\" (raison de l'ajout, inscrite au journal).", file=sys.stderr)
                     return 1
-                save(report, db, actor=f"Script d'import (après validation de la liste) — motif : {args.motif.strip()[:120]}")
+                save(report, db, actor=f"Script d'import (après validation de la liste), motif : {args.motif.strip()[:120]}")
             else:
                 save(report, db)
 
@@ -88,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  Détail                 : {out}")
     for i in report.issues[:15]:
         where = f"{i.file}" + (f", ligne {i.row}" if i.row else "")
-        print(f"   - [{i.severity}] {where} — {i.field or ''} : {i.message}")
+        print(f"   - [{i.severity}] {where}, {i.field or ''} : {i.message}")
     if len(report.issues) > 15:
         print(f"   … et {len(report.issues) - 15} autre(s), voir le fichier de détail.")
     return 0

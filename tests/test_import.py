@@ -65,7 +65,7 @@ def test_plusieurs_fichiers_titres_varies_et_colonne_uuid(xlsx):
         "tc.xlsx",
         ["UUID", "NOM", "Prénom(s)", "Téléphone", "E-mail", "Filière", "Classe"],
         [["x", "MENSAH", "Afi", "91234567", "afi.mensah@example.com", "TC", "L1"]],
-        title="Liste des étudiants TC — à remplir",
+        title="Liste des étudiants TC à remplir",
     )
     report = read_files([f1, f2])
     assert len(report.valid) == 2

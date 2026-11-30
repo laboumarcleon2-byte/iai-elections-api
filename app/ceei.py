@@ -188,7 +188,7 @@ def reissue(db: Session, admin: AdminUser, student_id: str, reason: str) -> str:
         db,
         name_of(admin),
         "Réémission d'invitation",
-        f"Tour {r.number} — {student.first_names} {student.last_name}, identité vérifiée. Motif : {reason or 'non précisé'}. Ancien jeton révoqué.",
+        f"Tour {r.number} : {student.first_names} {student.last_name}, identité vérifiée. Motif : {reason or 'non précisé'}. Ancien jeton révoqué.",
     )
     db.commit()
     return token
@@ -334,7 +334,7 @@ def save_candidate(db: Session, admin: AdminUser, data: CandidateIn) -> None:
         log(db, name_of(admin), "Modification d'une candidature", f"{first} {last}")
     else:
         db.add(Candidate(election_id=election.id, **fields))
-        log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} — {db.get(Position, data.position_id).title}")
+        log(db, name_of(admin), "Ajout d'une candidature", f"{first} {last} ({db.get(Position, data.position_id).title})")
     try:
         db.commit()
     except IntegrityError:  # deux enregistrements simultanés pour le même étudiant
@@ -497,13 +497,25 @@ def second_round_need(db: Session, election: Election) -> SecondRoundNeedOut | N
 INCIDENT = re.compile(r"suspension|prolongation|incident|annulation", re.IGNORECASE)
 
 
+def election_incidents(db: Session, election: Election) -> list[AuditEntryOut]:
+    """Incidents (suspension, prolongation, annulation) de cette élection seulement : le journal est commun à
+    toutes les élections, on ne garde que ce qui a été inscrit depuis sa création."""
+    since = _aware(election.created_at)
+    rows = db.scalars(select(AuditLog).where(AuditLog.at >= since).order_by(AuditLog.at.desc()).limit(500))
+    return [
+        AuditEntryOut(id=str(e.id), at=_aware(e.at), actor=e.actor, action=e.action, detail=e.detail)
+        for e in rows
+        if INCIDENT.search(e.action)
+    ]
+
+
 def round_results(db: Session, tour: int | None) -> RoundResultsOut:
     election, current = _context(db)
     rounds = rounds_of(db, election)
     r = next((x for x in rounds if x.number == tour), current)
     voters, results = count_votes(db, r)
     second = next((x for x in rounds if x.number == 2), None)
-    incidents = [e for e in audit(db) if INCIDENT.search(e.action)]
+    incidents = election_incidents(db, election)
     return RoundResultsOut(
         election_title=election.title,
         current_round=current.number,
@@ -782,7 +794,7 @@ def create_election(db: Session, admin: AdminUser, data) -> None:
         db,
         name_of(admin),
         "Création de l'élection",
-        f"{election.title} ({election.year}) — tour 1 du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} ; {len(ids)} poste(s).",
+        f"{election.title} ({election.year}), tour 1 du {opens:%d/%m/%Y %H:%M} au {closes:%d/%m/%Y %H:%M} ; {len(ids)} poste(s).",
     )
     db.commit()
 

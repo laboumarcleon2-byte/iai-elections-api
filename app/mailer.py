@@ -1,7 +1,7 @@
 """Envoi des invitations par e-mail (cahier des charges §6.1, §6.5).
 
 Gmail (smtp.gmail.com:587, STARTTLS) avec un mot de passe d'application.
-Limite Gmail : environ 500 destinataires par jour pour un compte gratuit — suffisant pour un tour,
+Limite Gmail : environ 500 destinataires par jour pour un compte gratuit, suffisant pour un tour,
 mais à surveiller si un second tour a lieu le même jour.
 """
 
@@ -50,9 +50,9 @@ def build_invitation(
     settings = get_settings()
     link = invitation_link(token)
     tour = "second tour" if round_number == 2 else "premier tour"
-    subject = f"Votre invitation à voter — {election_title}" + (" (second tour)" if round_number == 2 else "")
+    subject = f"Votre invitation à voter : {election_title}" + (" (second tour)" if round_number == 2 else "")
     if reissue:
-        subject = f"Nouvelle invitation à voter — {election_title}"
+        subject = f"Nouvelle invitation à voter : {election_title}"
     intro = (
         "Suite à votre demande auprès de la CEEI, voici votre nouveau lien personnel. L'ancien lien ne fonctionne plus."
         if reissue
@@ -70,7 +70,7 @@ Pour voter, appuyez sur le bouton « Accéder à mon bulletin » de ce message
 
 Le scrutin se clôture le {cloture} (heure du Togo).
 
-IMPORTANT — NE TRANSFÉREZ PAS CE MESSAGE. Le bouton est votre accès personnel au vote :
+IMPORTANT : NE TRANSFÉREZ PAS CE MESSAGE. Le bouton est votre accès personnel au vote :
 la personne qui l'utilise vote à votre place, et vous ne pourrez plus voter ensuite.
 Il ne permet de voter qu'une seule fois. Céder ou vendre son vote est contraire au règlement électoral.
 Ouvrir le lien n'enregistre pas votre vote : vous pourrez consulter les candidats, faire vos choix,
@@ -86,7 +86,7 @@ jamais relié à votre nom. Les liens de vote sont supprimés à la clôture du 
 corriger vos informations auprès de la CEEI ({settings.smtp_user or "CEEI"}).
 Détails : {privacy_url}
 
-Commission Électorale Estudiantine Indépendante — IAI-Togo
+Commission Électorale Estudiantine Indépendante de l'IAI-Togo
 """
 
     html = f"""<!doctype html>
@@ -116,7 +116,7 @@ ce scrutin (loi n° 2019-014 du 29 octobre 2019). Votre vote reste secret : il n
 vote sont supprimés à la clôture du tour, les données des étudiants au plus tard 3 mois après les résultats définitifs.
 Vous pouvez consulter ou faire corriger vos informations auprès de la CEEI.
 <a href="{escape(privacy_url)}" style="color:#545e6f">En savoir plus</a><br><br>
-Commission Électorale Estudiantine Indépendante — IAI-Togo
+Commission Électorale Estudiantine Indépendante de l'IAI-Togo
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -143,7 +143,7 @@ quelqu'un connaît le mot de passe actuel.
 
 Ne communiquez jamais ce code, même à un membre de la CEEI.
 
-Commission Électorale Estudiantine Indépendante — IAI-Togo
+Commission Électorale Estudiantine Indépendante de l'IAI-Togo
 """
     html = f"""<!doctype html>
 <html lang="fr"><body style="margin:0;background:#fcfaf6;font-family:Arial,Helvetica,sans-serif;color:#0c1a32">
@@ -210,7 +210,7 @@ def _close(smtp) -> None:
 def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> list[tuple[EmailMessage, str | None]]:
     """Envoie les messages par une seule connexion. Renvoie (message, erreur ou None) pour chacun.
 
-    - « rejetee » : refus définitif (adresse inexistante, code 5xx) — inutile de réessayer ;
+    - « rejetee » : refus définitif (adresse inexistante, code 5xx), inutile de réessayer ;
     - échec temporaire (code 4xx, connexion coupée, délai dépassé) : nouvel essai automatique après
       RETRY_DELAYS, en se reconnectant si besoin ; au-delà, « erreur: … » (relancé plus tard).
     La pause entre deux envois évite d'être bloqué par Gmail comme expéditeur de masse.

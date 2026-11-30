@@ -1,10 +1,10 @@
 """Modèle de données (cahier des charges §15).
 
-SECRET DU VOTE (§9) — trois registres strictement séparés :
+SECRET DU VOTE (§9) : trois registres strictement séparés :
   1. Électeurs  : `students` (identité) et `voting_tokens` (invitations, jeton stocké haché).
-  2. Participation : `participations` — indique seulement QUE l'étudiant a voté à un tour,
+  2. Participation : `participations` : indique seulement QUE l'étudiant a voté à un tour,
      sans heure ni lien vers son bulletin.
-  3. Urne : `ballots` et `ballot_choices` — AUCUNE colonne ne renvoie à un étudiant, à un jeton,
+  3. Urne : `ballots` et `ballot_choices` : AUCUNE colonne ne renvoie à un étudiant, à un jeton,
      à une participation ni à une heure. Les identifiants sont des UUID aléatoires (pas de compteur
      qui révélerait l'ordre de dépôt).
 Le test tests/test_secret_du_vote.py vérifie automatiquement cette séparation.
