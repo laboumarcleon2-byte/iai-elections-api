@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str | None = None
     smtp_password: str | None = None
+    # Envoi par l'API HTTPS de Brevo, prioritaire sur le SMTP quand elle est définie : nécessaire sur les
+    # hébergeurs qui bloquent le SMTP sortant (Railway hors offre Pro). L'expéditeur MAIL_FROM doit être validé dans Brevo.
+    brevo_api_key: str | None = None
 
     @field_validator("smtp_password")
     @classmethod
@@ -48,7 +51,7 @@ class Settings(BaseSettings):
 
     @property
     def mail_enabled(self) -> bool:
-        return bool(self.smtp_host and self.smtp_user and self.smtp_password)
+        return bool(self.brevo_api_key) or bool(self.smtp_host and self.smtp_user and self.smtp_password)
 
     @property
     def is_production(self) -> bool:

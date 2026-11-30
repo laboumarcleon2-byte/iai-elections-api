@@ -1,6 +1,7 @@
 """Envoi des invitations par e-mail (cahier des charges §6.1, §6.5).
 
-Gmail (smtp.gmail.com:587, STARTTLS) avec un mot de passe d'application.
+Gmail (smtp.gmail.com:587, STARTTLS) avec un mot de passe d'application, ou l'API HTTPS de Brevo
+(app.mail_brevo) quand BREVO_API_KEY est défini : obligatoire chez les hébergeurs qui bloquent le SMTP (Railway).
 Limite Gmail : environ 500 destinataires par jour pour un compte gratuit, suffisant pour un tour,
 mais à surveiller si un second tour a lieu le même jour.
 """
@@ -14,6 +15,7 @@ from email.message import EmailMessage
 from email.utils import make_msgid
 from html import escape
 
+from app import mail_brevo
 from app.config import get_settings
 
 LOME = UTC  # heure du Togo = UTC+0, sans heure d'été (§17.5)
@@ -217,7 +219,9 @@ def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> li
     """
     settings = get_settings()
     if not settings.mail_enabled:
-        raise MailNotConfigured("SMTP_HOST, SMTP_USER et SMTP_PASSWORD doivent être définis dans .env")
+        raise MailNotConfigured("BREVO_API_KEY, ou SMTP_HOST, SMTP_USER et SMTP_PASSWORD, doivent être définis dans .env")
+    if settings.brevo_api_key:
+        return _send_all_brevo(settings.brevo_api_key, messages, pause_seconds)
     results: list[tuple[EmailMessage, str | None]] = []
     smtp = _connect(settings)
     try:
@@ -254,6 +258,41 @@ def send_all(messages: Iterable[EmailMessage], pause_seconds: float = 1.0) -> li
         if smtp is not None:
             _close(smtp)
     return results
+
+
+def _send_one_brevo(api_key: str, msg: EmailMessage) -> str | None:
+    """Un message, avec les mêmes nouveaux essais que le SMTP. Renvoie None, « rejetee » ou « erreur: … »."""
+    outcome: str | None = None
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            mail_brevo.send(api_key, msg)
+            return None
+        except mail_brevo.BrevoRejected:
+            return "rejetee"
+        except mail_brevo.BrevoTemporaryError as exc:
+            outcome = f"erreur: {exc}"
+        if attempt < len(RETRY_DELAYS):
+            time.sleep(RETRY_DELAYS[attempt])
+    return outcome
+
+
+def _send_all_brevo(api_key: str, messages: Iterable[EmailMessage], pause_seconds: float) -> list[tuple[EmailMessage, str | None]]:
+    """Comme send_all en SMTP, par l'API HTTPS de Brevo. Clé ou expéditeur refusés : MailNotConfigured."""
+    messages = list(messages)
+    try:
+        if not messages:
+            mail_brevo.check_key(api_key)  # appel « à vide » : vérifie la clé avant de créer des jetons
+            return []
+        results: list[tuple[EmailMessage, str | None]] = []
+        for i, msg in enumerate(messages):
+            if i and pause_seconds:
+                time.sleep(pause_seconds)
+            results.append((msg, _send_one_brevo(api_key, msg)))
+        return results
+    except mail_brevo.BrevoConfigError as exc:
+        raise MailNotConfigured(str(exc)) from exc
+    except mail_brevo.BrevoTemporaryError as exc:  # vérification de la clé impossible (réseau)
+        raise OSError(str(exc)) from exc
 
 
 def deliver_invitations(db, round_, issued, election_title: str, pause_seconds: float = 1.0) -> dict[str, int]:
