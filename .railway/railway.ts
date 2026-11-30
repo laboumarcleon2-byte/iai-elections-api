@@ -43,6 +43,7 @@ export default defineRailway(() => {
       SMTP_USER: preserve(),
       SMTP_PASSWORD: preserve(),
       MAIL_FROM: preserve(),
+      BREVO_API_KEY: preserve(),
     },
   });
 
