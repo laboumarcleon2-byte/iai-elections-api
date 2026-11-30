@@ -126,4 +126,6 @@ def test_garde_de_production():
         Settings(environment="production", database_url="postgresql://x/y", session_secret="court", cors_origins=["https://a.example"]).check_production()
     with pytest.raises(RuntimeError, match="CORS_ORIGINS"):
         Settings(environment="production", database_url="postgresql://x/y", session_secret="s" * 40, cors_origins=["*"]).check_production()
-    Settings(environment="production", database_url="postgresql://x/y", session_secret="s" * 40, cors_origins=["https://a.example"]).check_production()
+    Settings(
+        environment="production", database_url="postgresql://x/y", session_secret="s" * 40, cors_origins=["https://a.example"], relay_secret="r" * 40
+    ).check_production()

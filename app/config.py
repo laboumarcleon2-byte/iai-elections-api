@@ -1,5 +1,6 @@
 """Configuration de l'API, lue dans les variables d'environnement (ou le fichier .env en local)."""
 
+import os
 from functools import lru_cache
 
 from pydantic import field_validator
@@ -39,6 +40,9 @@ class Settings(BaseSettings):
     mail_daily_limit: int = 450
     # Clé des tâches planifiées (Vercel Cron l'envoie dans « Authorization: Bearer … »). Absente : tâches désactivées.
     cron_secret: str | None = None
+    # Secret partagé avec le relais Next.js (même valeur que RELAY_SECRET côté frontend) : le relais le joint
+    # à chaque appel avec l'adresse IP du visiteur. Obligatoire en production hors Vercel.
+    relay_secret: str | None = None
     # Adresse du site, utilisée pour construire les liens d'invitation.
     frontend_url: str = "http://localhost:3000"
 
@@ -61,6 +65,9 @@ class Settings(BaseSettings):
             problems.append("CORS_ORIGINS doit lister des adresses https précises")
         if self.database_url.startswith("sqlite"):
             problems.append("DATABASE_URL pointe vers SQLite")
+        if not os.environ.get("VERCEL") and len(self.relay_secret or "") < 32:
+            # Sans lui, tous les visiteurs ont l'adresse du relais : la limitation anti-abus bloquerait tout le monde.
+            problems.append("RELAY_SECRET absent ou trop court (32 caractères minimum, même valeur que le frontend)")
         if problems:
             raise RuntimeError("Configuration de production refusée : " + " ; ".join(problems))
 
