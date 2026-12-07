@@ -327,7 +327,8 @@ def test_tache_quotidienne_de_relance(client, admin_ceei, db, scrutin, smtp, mon
 
 
 def test_limite_journaliere_gmail(admin_ceei, db, scrutin, smtp, monkeypatch):
-    monkeypatch.setenv("MAIL_DAILY_LIMIT", "2")
+    # 3 e-mails par jour, dont 1 déjà utilisé par le code de connexion de l'administrateur (quota commun).
+    monkeypatch.setenv("MAIL_DAILY_LIMIT", "3")
     get_settings.cache_clear()
     _sans_invitations(db)
     admin_ceei.post("/api/ceei/electoral-list/validate", json={})

@@ -609,14 +609,31 @@ def _eligible_without_invitation(r: ElectionRound):
     return select(Student).where(Student.is_ceei_member.is_(False), Student.id.not_in(delivered))
 
 
+# Autres e-mails que les invitations (codes de connexion CEEI), comptés dans la même limite quotidienne.
+# Enregistrés dans rate_limit_hits (catégorie « courriel ») : les lignes de plus d'un jour y sont purgées.
+MAIL_BUCKET = "courriel"
+
+
+def record_mail_sent(db: Session, kind: str) -> None:
+    """Compte un e-mail envoyé hors invitations (ex. code de connexion) dans le quota du jour."""
+    import hashlib
+
+    from app.models import RateLimitHit
+
+    db.add(RateLimitHit(bucket=MAIL_BUCKET, key_hash=hashlib.sha256(kind.encode()).hexdigest(), at=now()))
+    db.commit()
+
+
 def daily_quota_left(db: Session) -> int:
-    """Invitations encore envoyables sur 24 h glissantes (limite du compte Gmail)."""
-    from datetime import timedelta
-
+    """E-mails encore envoyables sur 24 h glissantes : invitations ET codes de connexion partagent la limite
+    (MAIL_DAILY_LIMIT ; Brevo gratuit : 300 par jour au total)."""
     from app.config import get_settings
+    from app.models import RateLimitHit
 
-    sent = db.scalar(select(func.count()).select_from(VotingToken).where(VotingToken.sent_at >= now() - timedelta(hours=24))) or 0
-    return max(0, get_settings().mail_daily_limit - sent)
+    since = now() - timedelta(hours=24)
+    invitations = db.scalar(select(func.count()).select_from(VotingToken).where(VotingToken.sent_at >= since)) or 0
+    others = db.scalar(select(func.count()).select_from(RateLimitHit).where(RateLimitHit.bucket == MAIL_BUCKET, RateLimitHit.at >= since)) or 0
+    return max(0, get_settings().mail_daily_limit - invitations - others)
 
 
 def invitations_status(db: Session) -> InvitationsStatusOut:

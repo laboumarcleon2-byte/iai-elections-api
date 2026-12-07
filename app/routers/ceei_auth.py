@@ -95,9 +95,14 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     ok = verify_password(admin.password_hash if admin else DUMMY_HASH, body.password)
     if not admin or not ok or not admin.is_active:
         raise HTTPException(401, detail="identifiants_invalides")
+    from app.ceei import daily_quota_left, record_mail_sent
+
+    if daily_quota_left(db) <= 0:  # même limite quotidienne que les invitations (Brevo : 300 e-mails par jour)
+        raise HTTPException(429, detail="limite_journaliere")
     code, salt = new_login_code(), secrets.token_urlsafe(9)
     if not mailer.deliver_login_code(admin.email, admin.first_name, code, PRE_TTL // 60):
         raise HTTPException(503, detail="envoi_code_impossible")
+    record_mail_sent(db, "code_connexion")
     subject = f"{admin.id}:{salt}:{login_code_tag(str(admin.id), salt, code)}"
     _set_cookie(response, PRE_COOKIE, issue_signed("pre", subject, PRE_TTL), PRE_TTL)
     return {"step": "2fa"}
