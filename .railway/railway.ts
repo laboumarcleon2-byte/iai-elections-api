@@ -31,6 +31,10 @@ export default defineRailway(() => {
       CORS_ORIGINS: JSON.stringify([SITE]),
       // Brevo gratuit : 300 e-mails par jour. Les invitations s'arrêtent à cette limite et reprennent le lendemain.
       MAIL_DAILY_LIMIT: "290",
+      // Une seule copie de l'API sur Railway : 20 + 20 connexions à la base (5 + 5 par défaut, adapté à Vercel).
+      // Simulation de charge du 08/12/2026 : 5 + 5 saturait au pic (QueuePool), 20 + 20 sans erreur serveur.
+      DB_POOL_SIZE: "20",
+      DB_MAX_OVERFLOW: "20",
       // Secrets (saisis avec la CLI, jamais dans Git). Railway bloque le SMTP hors offre Pro :
       // les e-mails partent par l'API HTTPS de Brevo (BREVO_API_KEY), le SMTP ne sert qu'en local.
       DATABASE_URL: preserve(),
