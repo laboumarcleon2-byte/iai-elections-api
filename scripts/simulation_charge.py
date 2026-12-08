@@ -75,10 +75,14 @@ def bulletin(session: dict) -> list[dict]:
     ]
 
 
+API_DIRECTE = False  # --api : « base » est l'adresse de l'API (ex. Railway), sans passer par le site Next.js
+
+
 async def voter(client, m, base, token, accueil=True, reflexion=(0, 0), double=False) -> None:
-    api = f"{base}/api/backend/vote"
+    api = f"{base}/api/vote" if API_DIRECTE else f"{base}/api/backend/vote"
     if accueil:
-        await call(client, m, "page d'accueil", "GET", f"{base}/")
+        # Sans le site, l'équivalent de la page d'accueil est la lecture de l'élection publique.
+        await call(client, m, "page d'accueil", "GET", f"{base}/api/election" if API_DIRECTE else f"{base}/")
     res = await call(client, m, "ouvrir le bulletin", "POST", f"{api}/session", json={"token": token})
     if res is None or res.status_code != 200:
         return
@@ -130,4 +134,7 @@ if __name__ == "__main__":
     p.add_argument("--pic", type=int, default=400)
     p.add_argument("--double", type=int, default=100)
     p.add_argument("--connexions", type=int, default=500)
-    asyncio.run(main(p.parse_args()))
+    p.add_argument("--api", action="store_true", help="--base est l'adresse de l'API (ex. API de test sur Railway), pas celle du site")
+    args = p.parse_args()
+    API_DIRECTE = args.api
+    asyncio.run(main(args))

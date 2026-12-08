@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # adresse directe pour les migrations Alembic. Toujours avec sslmode=require.
     database_url: str = "sqlite:///./dev.db"
     database_url_direct: str | None = None
+    # Connexions ouvertes par copie de l'API (voir app/db.py). Le « pooler » de Neon en accepte des milliers.
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
 
     # Clé de signature des sessions de l'administrateur CEEI (longue chaîne aléatoire, jamais commitée).
     session_secret: str = "a-changer-en-production"
