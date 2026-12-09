@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.elections import current_context, public_election, round_content, round_status
+from app.elections import current_context, public_election, round_content, round_positions, round_status
 from app.models import Ballot, BallotChoice, Participation, Student, VotingToken
 from app.schemas import BallotIn, TokenIn, VoterOut, VoteSession
 from app.security import client_ip, hash_voting_token, token_limiter
@@ -70,13 +70,17 @@ def session(body: TokenIn, request: Request, db: Session = Depends(get_db)):
 def ballot(body: BallotIn, request: Request, db: Session = Depends(get_db)):
     _election, r, vt, _student = _check(request, db, body.token, lock=True)
 
-    # Un choix (candidat qualifié ou blanc) pour chaque poste du tour, et rien d'autre.
+    # Un choix (candidat qualifié ou blanc) pour chaque poste soumis au vote, et rien d'autre.
+    # Un blanc sur un poste du tour sans candidat (ancien bulletin) est toléré mais n'est pas enregistré.
     positions_out, candidates_out = round_content(db, r)
     positions = {p.id for p in positions_out}
+    vacant = {p.id for p in round_positions(db, r)} - positions
     allowed = {(c.position_id, c.id) for c in candidates_out}
     by_position = {c.position_id: c.candidate_id for c in body.choices}
+    ignored = {pid for pid, cid in by_position.items() if pid in vacant and cid is None}
+    by_position = {pid: cid for pid, cid in by_position.items() if pid not in ignored}
     valid = (
-        len(body.choices) == len(positions)
+        len(body.choices) == len(positions) + len(ignored)
         and set(by_position) == positions
         and all(cid is None or (pid, cid) in allowed for pid, cid in by_position.items())
     )

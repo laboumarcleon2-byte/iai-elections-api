@@ -131,13 +131,47 @@ CONTENT_TTL = 60.0
 _content_cache: dict = {}
 
 
+VICE_PREFIX = "vice-"
+
+
+def principal_of(position_id: str) -> str | None:
+    """Poste principal d'un poste adjoint : « vice-tresorier » → « tresorier ». None pour un poste principal."""
+    return position_id.removeprefix(VICE_PREFIX) if position_id.startswith(VICE_PREFIX) else None
+
+
+def _ballot_positions(positions: list[Position], candidates: list[CandidateOut]) -> list[PositionOut]:
+    """Postes soumis au vote : ceux qui ont au moins un candidat.
+
+    Un poste adjoint sans candidature (ex. vice-trésorier) est pourvu par le second du poste principal :
+    la règle est annoncée aux électeurs sur le poste principal, s'il compte au moins deux candidats.
+    """
+    per_position: dict[str, int] = {}
+    for c in candidates:
+        per_position[c.position_id] = per_position.get(c.position_id, 0) + 1
+    vacant = {p.id: p for p in positions if not per_position.get(p.id)}
+    out = []
+    for p in positions:
+        if p.id in vacant:
+            continue
+        vice = vacant.get(VICE_PREFIX + p.id)
+        note = None
+        if vice and per_position[p.id] >= 2:
+            note = (
+                f"Aucune candidature au poste de {vice.title} : "
+                f"le ou la second(e) à ce poste y sera désigné(e) automatiquement."
+            )
+        out.append(position_out(p).model_copy(update={"note": note}))
+    return out
+
+
 def round_content(db: Session, r: ElectionRound) -> tuple[list[PositionOut], list[CandidateOut]]:
     cacheable = round_status(r) != "a_venir"
     hit = _content_cache.get(r.id) if cacheable else None
     if hit and hit[0] > time.monotonic():
         return hit[1], hit[2]
-    positions = [position_out(p) for p in round_positions(db, r)]
+    all_positions = round_positions(db, r)
     candidates = [candidate_out(c) for c in round_candidates(db, r)]
+    positions = _ballot_positions(all_positions, candidates)
     if cacheable:
         _content_cache[r.id] = (time.monotonic() + CONTENT_TTL, positions, candidates)
     return positions, candidates

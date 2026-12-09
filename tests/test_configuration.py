@@ -38,8 +38,9 @@ def test_creation_depuis_une_base_vide(client, db):
     pub = client.get("/api/election").json()
     assert pub["election"]["title"] == "Élections du Comité des étudiants 2028"
     assert pub["election"]["round"]["status"] == "a_venir"
-    assert [p["id"] for p in pub["positions"]] == ["president", "secretaire", "tresorier"]
+    assert pub["positions"] == []  # aucun candidat encore : aucun poste soumis au vote
     vue = client.get("/api/ceei/election").json()
+    assert vue["rounds"][0]["positionIds"] == ["president", "secretaire", "tresorier"]
     assert vue["electionYear"] == 2028 and vue["settingsEditable"] is True and vue["canCreateNew"] is False
     assert client.get("/api/ceei/audit").json()[0]["action"] == "Création de l'élection"
 

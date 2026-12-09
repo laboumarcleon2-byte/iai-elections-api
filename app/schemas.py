@@ -37,6 +37,8 @@ class PositionOut(CamelModel):
     title: str
     description: str
     order: int
+    # Règle propre à ce tour, ex. « le second à ce poste sera désigné vice-trésorier(ère) » (poste vice vacant).
+    note: str | None = None
 
 
 class CandidateOut(CamelModel):

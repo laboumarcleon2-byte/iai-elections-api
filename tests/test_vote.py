@@ -31,7 +31,7 @@ def test_ouvrir_le_lien_ne_consomme_pas_le_jeton(client, scrutin):
     data = res.json()
     assert data["voter"] == {"firstName": "Afi"}
     assert data["election"]["round"]["status"] == "ouvert"
-    assert len(data["positions"]) == 8
+    assert [p["id"] for p in data["positions"]] == ["president"]  # seul poste du scénario avec des candidats
     assert {c["lastName"] for c in data["candidates"]} == {"KPODAR", "AYITE"}
 
 
@@ -46,7 +46,7 @@ def test_vote_puis_double_vote_refuse(client, db, scrutin):
 
 def test_bulletin_mal_forme_refuse(client, scrutin):
     token = scrutin["tokens"]["yao@example.com"]
-    incomplet = bulletin(scrutin)[:-1]
+    incomplet = bulletin(scrutin)[1:]  # sans le poste de président, le seul avec des candidats
     autre_poste = bulletin(scrutin)
     autre_poste[1]["candidateId"] = str(scrutin["c1"].id)  # candidat président proposé au poste de vice-président
     inconnu = bulletin(scrutin)
@@ -88,7 +88,8 @@ def test_l_urne_reste_anonyme_apres_le_vote(client, db, scrutin):
     ballot = db.scalars(select(Ballot)).one()
     assert set(vars(ballot)) - {"_sa_instance_state"} == {"id", "round_id"}
     choix = db.scalars(select(BallotChoice)).all()
-    assert len(choix) == 8 and sum(c.candidate_id is not None for c in choix) == 1
+    # Seul le poste avec des candidats est enregistré : les blancs des postes vacants sont ignorés.
+    assert len(choix) == 1 and sum(c.candidate_id is not None for c in choix) == 1
 
 
 def test_resultats_publies_seulement_apres_publication(client, db, scrutin):
