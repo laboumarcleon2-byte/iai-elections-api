@@ -1,5 +1,6 @@
 """Règles du scrutin : tour en cours, statut, candidatures, dépouillement (§7, §8, §11)."""
 
+import hashlib
 import time
 from datetime import UTC, datetime
 
@@ -101,6 +102,14 @@ def position_out(p: Position) -> PositionOut:
     return PositionOut(id=p.id, title=p.title, description=p.description, order=p.sort_order)
 
 
+def photo_path(c: Candidate) -> str | None:
+    """Adresse de la photo, servie à part : l'empreinte change avec l'image, le navigateur la garde en cache."""
+    if not c.photo_url:
+        return None
+    version = hashlib.sha256(c.photo_url.encode()).hexdigest()[:12]
+    return f"/api/candidats/{c.id}/photo?v={version}"
+
+
 def candidate_out(c: Candidate) -> CandidateOut:
     return CandidateOut(
         id=str(c.id),
@@ -111,7 +120,7 @@ def candidate_out(c: Candidate) -> CandidateOut:
         niveau=c.niveau,
         slogan=c.slogan,
         programme=list(c.programme or []),
-        photo_url=c.photo_url,
+        photo_url=photo_path(c),
     )
 
 

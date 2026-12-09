@@ -132,13 +132,14 @@ def test_ajout_modification_photo_et_retrait(admin_client, db, scrutin):
     c = next(x for x in view["candidates"] if x["lastName"] == "AGBEKO")
     # Identité, filière et niveau viennent de la fiche étudiant, pas d'une saisie libre.
     assert (c["firstName"], c["filiere"], c["niveau"], c["studentId"]) == ("Kossi", "GLSI", "Licence 3", base["studentId"])
-    assert c["photoUrl"] == PNG and c["withdrawn"] is False
+    assert c["photoUrl"].startswith(f"/api/candidats/{c['id']}/photo?v=") and c["withdrawn"] is False
+    photo = c["photoUrl"]
 
     # Modification sans toucher à la photo, puis retrait.
     assert admin_client.post("/api/ceei/candidates", json={**base, "id": c["id"], "slogan": "Créer ensemble"}).status_code == 200
     assert admin_client.post("/api/ceei/candidates/withdraw", json={"id": c["id"], "withdrawn": True}).status_code == 200
     c = next(x for x in admin_client.get("/api/ceei/election").json()["candidates"] if x["lastName"] == "AGBEKO")
-    assert (c["slogan"], c["photoUrl"], c["withdrawn"]) == ("Créer ensemble", PNG, True)
+    assert (c["slogan"], c["photoUrl"], c["withdrawn"]) == ("Créer ensemble", photo, True)
     assert all(x["lastName"] != "AGBEKO" for x in admin_client.get("/api/election").json()["candidates"])
 
 
