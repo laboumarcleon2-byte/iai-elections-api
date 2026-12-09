@@ -176,6 +176,27 @@ def test_validation_puis_envoi_par_lots(admin_ceei, db, scrutin, smtp):
     assert "Validation de la liste électorale" in journal and "Envoi des invitations" in journal
 
 
+def test_envoi_par_niveau(admin_ceei, db, scrutin, smtp):
+    # Un niveau par jour (Licence 1 le 1er jour, etc.) : chaque niveau tient dans la limite quotidienne.
+    _sans_invitations(db)
+    c = admin_ceei
+    c.post("/api/ceei/electoral-list/validate", json={})
+    st = c.get("/api/ceei/invitations/status").json()
+    assert st["toSendByNiveau"] == {"Licence 1": 1, "Licence 2": 0, "Licence 3": 2}  # Essi (L2) est de la CEEI
+
+    res = c.post("/api/ceei/invitations/send", json={"mode": "nouvelles", "niveau": "Licence 3"}).json()
+    assert res == {"sent": 2, "rejected": 0, "errors": 0, "remaining": 0}
+    assert {m["To"] for m in smtp.sent} == {"kossi@example.com", "yao@example.com"}
+    st = c.get("/api/ceei/invitations/status").json()
+    assert (st["toSend"], st["toSendByNiveau"]["Licence 3"], st["toSendByNiveau"]["Licence 1"]) == (1, 0, 1)
+    journal = c.get("/api/ceei/audit").json()
+    assert any("Licence 3" in e["detail"] for e in journal if e["action"] == "Envoi des invitations")
+
+    assert c.post("/api/ceei/invitations/send", json={"niveau": "Master 1"}).status_code == 422
+    # Sans niveau : tous les électeurs restants, comme avant.
+    assert c.post("/api/ceei/invitations/send", json={}).json()["sent"] == 1
+
+
 def test_lots_et_nouvel_essai_des_erreurs(admin_ceei, db, scrutin, smtp, monkeypatch):
     import smtplib
 

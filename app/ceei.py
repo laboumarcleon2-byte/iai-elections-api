@@ -600,13 +600,23 @@ def send_reissued_invitation(db: Session, student_id: str, token: str) -> str:
 SEND_BATCH = 20  # messages par appel : reste sous la durée maximale d'une requête et ménage Gmail
 
 
-def _eligible_without_invitation(r: ElectionRound):
+def _eligible_without_invitation(r: ElectionRound, niveau: str | None = None):
     """Électeurs à qui aucune invitation n'est encore partie pour ce tour : sans jeton, ou avec un jeton
-    jamais envoyé par e-mail (lien généré en CSV par l'outil technique). Ce dernier sera remplacé."""
+    jamais envoyé par e-mail (lien généré en CSV par l'outil technique). Ce dernier sera remplacé.
+    Avec un niveau (ex. « Licence 1 ») : seulement les électeurs de ce niveau."""
     delivered = select(VotingToken.student_id).where(
         VotingToken.round_id == r.id, VotingToken.revoked_at.is_(None), VotingToken.email_status != "non_envoyee"
     )
-    return select(Student).where(Student.is_ceei_member.is_(False), Student.id.not_in(delivered))
+    query = select(Student).where(Student.is_ceei_member.is_(False), Student.id.not_in(delivered))
+    return query.where(Student.niveau == niveau) if niveau else query
+
+
+def _to_send_by_niveau(db: Session, r: ElectionRound) -> dict[str, int]:
+    from app.referentiel import NIVEAUX
+
+    pending = _eligible_without_invitation(r).subquery()
+    counts = dict(db.execute(select(pending.c.niveau, func.count()).group_by(pending.c.niveau)).all())
+    return {n: counts.get(n, 0) for n in NIVEAUX}
 
 
 # Autres e-mails que les invitations (codes de connexion CEEI), comptés dans la même limite quotidienne.
@@ -651,6 +661,7 @@ def invitations_status(db: Session) -> InvitationsStatusOut:
         eligible=registered_voters(db),
         ceei_excluded=db.scalar(select(func.count()).select_from(Student).where(Student.is_ceei_member.is_(True))) or 0,
         to_send=db.scalar(select(func.count()).select_from(_eligible_without_invitation(r).subquery())) or 0,
+        to_send_by_niveau=_to_send_by_niveau(db, r),
         sent=by_status.get("envoyee", 0),
         rejected=by_status.get("rejetee", 0),
         errors=by_status.get("erreur", 0),
@@ -675,7 +686,12 @@ def validate_list(db: Session, admin: AdminUser) -> None:
 
 
 def send_invitations_batch(
-    db: Session, admin: AdminUser | None, mode: str = "nouvelles", batch: int = SEND_BATCH, actor: str | None = None
+    db: Session,
+    admin: AdminUser | None,
+    mode: str = "nouvelles",
+    batch: int = SEND_BATCH,
+    actor: str | None = None,
+    niveau: str | None = None,
 ) -> SendBatchOut:
     """Envoie un lot d'invitations pour le tour en cours ; l'écran rappelle tant qu'il en reste.
 
@@ -714,7 +730,7 @@ def send_invitations_batch(
             db.add(VotingToken(round_id=r.id, student_id=st.id, token_hash=hash_voting_token(token), reissue_count=old.reissue_count))
             issued.append((st, token))
     else:
-        students = db.scalars(_eligible_without_invitation(r).order_by(Student.last_name, Student.first_names).limit(batch)).all()
+        students = db.scalars(_eligible_without_invitation(r, niveau).order_by(Student.last_name, Student.first_names).limit(batch)).all()
         # Un éventuel lien jamais envoyé (CSV) est révoqué : seul le lien envoyé par e-mail restera valable.
         for old in db.scalars(
             select(VotingToken).where(
@@ -746,14 +762,16 @@ def send_invitations_batch(
             db,
             actor or name_of(admin),  # type: ignore[arg-type]
             "Envoi des invitations" if mode == "nouvelles" else "Nouvel envoi des invitations en erreur",
-            f"Tour {r.number} : {counts['envoyee']} envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur.",
+            f"Tour {r.number}{f' ({niveau})' if niveau and mode == 'nouvelles' else ''} : "
+            f"{counts['envoyee']} envoyée(s), {counts['rejetee']} rejetée(s), {counts['erreur']} en erreur.",
         )
         db.commit()
     status = invitations_status(db)
-    return SendBatchOut(
-        sent=counts["envoyee"], rejected=counts["rejetee"], errors=counts["erreur"],
-        remaining=status.to_send if mode == "nouvelles" else status.errors,
-    )
+    if mode == "erreurs":
+        remaining = status.errors
+    else:
+        remaining = status.to_send_by_niveau.get(niveau, 0) if niveau else status.to_send
+    return SendBatchOut(sent=counts["envoyee"], rejected=counts["rejetee"], errors=counts["erreur"], remaining=remaining)
 
 
 # ---------------------------------------------------------------- Configuration des élections (§5.1)

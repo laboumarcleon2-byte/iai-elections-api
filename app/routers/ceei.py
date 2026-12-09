@@ -155,7 +155,7 @@ def validate_list(db: Session = Depends(get_db), admin: AdminUser = Depends(requ
 @router.post("/invitations/send", response_model=SendBatchOut, dependencies=[Depends(csrf_guard)], **OUT)
 def send_invitations(body: SendBatchIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require("invitations"))):
     """Envoie un lot d'invitations ; l'écran rappelle tant que « remaining » est supérieur à 0."""
-    return run(ceei.send_invitations_batch, db, admin, body.mode)
+    return run(ceei.send_invitations_batch, db, admin, body.mode, ceei.SEND_BATCH, None, body.niveau)
 
 
 @router.get("/donnees", response_model=DataRetentionOut, **OUT)

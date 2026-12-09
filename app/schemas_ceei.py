@@ -175,6 +175,7 @@ class InvitationsStatusOut(CamelModel):
     eligible: int
     ceei_excluded: int
     to_send: int  # électeurs sans invitation pour ce tour
+    to_send_by_niveau: dict[str, int] = {}  # même chose, par niveau (envoi d'un niveau par jour)
     sent: int
     rejected: int  # adresse refusée par le serveur de messagerie
     errors: int  # échec temporaire : peut être renvoyé
@@ -185,6 +186,8 @@ class InvitationsStatusOut(CamelModel):
 class SendBatchIn(CamelModel):
     # « nouvelles » : électeurs sans invitation ; « erreurs » : nouvel essai des envois en erreur.
     mode: Literal["nouvelles", "erreurs"] = "nouvelles"
+    # Facultatif, pour les nouvelles invitations : un seul niveau (ex. Licence 1 le premier jour). Absent : tous.
+    niveau: Literal["Licence 1", "Licence 2", "Licence 3"] | None = None
 
 
 class SendBatchOut(CamelModel):
