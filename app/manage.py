@@ -308,7 +308,10 @@ def main(argv: list[str] | None = None) -> int:
             r = current_round(db, election) if election else None
             title = election.title if election else "Élections du Comité des étudiants"
             closes = _aware(r.closes_at) if r else datetime.now(UTC)
-            msg = build_invitation(args.destinataire, "Test", "exemple-de-lien-non-valide", title, r.number if r else 1, closes)
+            opens = _aware(r.opens_at) if r else None
+            msg = build_invitation(
+                args.destinataire, "Test", "exemple-de-lien-non-valide", title, r.number if r else 1, closes, opens_at=opens
+            )
             msg.replace_header("Subject", "[TEST] " + msg["Subject"])
             try:
                 (_, error), = send_all([msg], pause_seconds=0)

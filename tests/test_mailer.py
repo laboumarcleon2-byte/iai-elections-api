@@ -1,3 +1,4 @@
+from html import unescape
 """Envoi des invitations, avec un faux serveur SMTP (aucun e-mail réel n'est envoyé)."""
 
 from .conftest import SENT_CODES
@@ -70,6 +71,44 @@ def test_contenu_de_l_invitation(smtp):
     assert "JETON-SECRET" not in msg["Subject"]  # jamais de jeton dans le sujet
     assert "mercredi 3 mars 2027 à 18:00" in text
     assert "Bonjour Afi" in text and "NE TRANSFÉREZ PAS CE MESSAGE" in text and "Ne transférez pas ce message" in html
+
+
+def test_invitation_envoyee_avant_l_ouverture(smtp):
+    # Les jetons partent quelques jours avant le vote : le message dit qu'il ne servira qu'à l'ouverture.
+    msg = mailer.build_invitation(
+        "afi@example.com",
+        "Afi",
+        "JETON",
+        "Élections du Comité des étudiants 2027",
+        1,
+        datetime(2027, 3, 3, 18, 0, tzinfo=UTC),
+        opens_at=datetime(2027, 3, 2, 8, 0, tzinfo=UTC),
+        sent_at=datetime(2027, 2, 27, 10, 0, tzinfo=UTC),
+    )
+    text = msg.get_body(("plain",)).get_content()
+    html = unescape(msg.get_body(("html",)).get_content())  # apostrophes encodées en &#x27;
+    for body in (text, html):
+        assert "mardi 2 mars 2027 à 08:00" in body  # date d'ouverture annoncée
+        assert "qu'à partir de l'ouverture du scrutin" in body
+        assert "conservez ce message" in body.lower()
+        assert "est ouvert" not in body
+        assert "de l'élections" not in body  # titre au pluriel : plus de faute d'accord
+
+
+def test_invitation_scrutin_deja_ouvert_sans_avertissement(smtp):
+    msg = mailer.build_invitation(
+        "afi@example.com",
+        "Afi",
+        "JETON",
+        "Élections du Comité des étudiants 2027",
+        1,
+        datetime(2027, 3, 3, 18, 0, tzinfo=UTC),
+        opens_at=datetime(2027, 3, 2, 8, 0, tzinfo=UTC),
+        sent_at=datetime(2027, 3, 2, 9, 0, tzinfo=UTC),
+    )
+    text = msg.get_body(("plain",)).get_content()
+    assert "est ouvert" in text and "qu'à partir de l'ouverture" not in text
+    assert "de l'élections" not in text
 
 
 def test_envoi_des_invitations_et_statuts(db, scrutin, smtp):

@@ -47,7 +47,15 @@ def invitation_link(token: str) -> str:
 
 
 def build_invitation(
-    to: str, first_name: str, token: str, election_title: str, round_number: int, closes_at: datetime, reissue: bool = False
+    to: str,
+    first_name: str,
+    token: str,
+    election_title: str,
+    round_number: int,
+    closes_at: datetime,
+    reissue: bool = False,
+    opens_at: datetime | None = None,
+    sent_at: datetime | None = None,
 ) -> EmailMessage:
     settings = get_settings()
     link = invitation_link(token)
@@ -55,10 +63,20 @@ def build_invitation(
     subject = f"Votre invitation à voter : {election_title}" + (" (second tour)" if round_number == 2 else "")
     if reissue:
         subject = f"Nouvelle invitation à voter : {election_title}"
-    intro = (
-        "Suite à votre demande auprès de la CEEI, voici votre nouveau lien personnel. L'ancien lien ne fonctionne plus."
-        if reissue
-        else f"Le {tour} de l'{election_title[0].lower() + election_title[1:]} est ouvert sur la plateforme IAI-Togo Élections."
+    # Jetons envoyés avant l'ouverture (envoi par niveau, quelques jours avant le vote).
+    before_opening = opens_at is not None and opens_at > (sent_at or datetime.now(UTC))
+    ouverture = format_date(opens_at) if opens_at else ""
+    if reissue:
+        intro = "Suite à votre demande auprès de la CEEI, voici votre nouveau lien personnel. L'ancien lien ne fonctionne plus."
+    elif before_opening:
+        intro = f"Vous êtes invité(e) à voter au {tour} du scrutin « {election_title} » sur la plateforme IAI-Togo Élections."
+    else:
+        intro = f"Le {tour} du scrutin « {election_title} » est ouvert sur la plateforme IAI-Togo Élections."
+    avis = (
+        f"Ce message ne vous servira qu'à partir de l'ouverture du scrutin, le {ouverture} (heure du Togo). "
+        "Avant cette date, le bouton ne permet pas encore de voter : conservez ce message jusque-là."
+        if before_opening
+        else ""
     )
     cloture = format_date(closes_at)
     privacy_url = f"{settings.frontend_url.rstrip('/')}/donnees-personnelles"
@@ -66,7 +84,9 @@ def build_invitation(
     text = f"""Bonjour {first_name},
 
 {intro}
-
+{f"""
+À NOTER : {avis}
+""" if avis else ""}
 Pour voter, appuyez sur le bouton « Accéder à mon bulletin » de ce message
 (affichez-le dans votre messagerie habituelle si vous ne voyez pas le bouton).
 
@@ -104,6 +124,7 @@ Commission Électorale Estudiantine Indépendante de l'IAI-Togo
 <tr><td style="padding:24px">
 <p style="margin:0 0 12px">Bonjour {escape(first_name)},</p>
 <p style="margin:0 0 20px">{escape(intro)}</p>
+{f'<p style="margin:0 0 20px;padding:12px 14px;border-left:4px solid #eab444;background:#fdf3dc;font-size:14px;color:#0c1a32"><strong>À noter :</strong> {escape(avis)}</p>' if avis else ""}
 <p style="margin:0 0 24px;text-align:center">
 <a href="{escape(link)}" style="display:inline-block;background:#eab444;color:#08173f;text-decoration:none;font-weight:bold;padding:14px 28px;border-radius:8px">Accéder à mon bulletin</a>
 </p>
@@ -302,7 +323,15 @@ def deliver_invitations(db, round_, issued, election_title: str, pause_seconds: 
     from app.security import hash_voting_token
 
     messages = {
-        token: build_invitation(s.email, s.first_names.split(" ")[0], token, election_title, round_.number, _aware(round_.closes_at))
+        token: build_invitation(
+            s.email,
+            s.first_names.split(" ")[0],
+            token,
+            election_title,
+            round_.number,
+            _aware(round_.closes_at),
+            opens_at=_aware(round_.opens_at),
+        )
         for s, token in issued
     }
     by_message = {id(m): t for t, m in messages.items()}

@@ -584,7 +584,16 @@ def send_reissued_invitation(db: Session, student_id: str, token: str) -> str:
     election, r = _context(db)
     student = db.get(Student, uuid.UUID(student_id))
     vt = db.scalar(select(VotingToken).where(VotingToken.token_hash == hash_voting_token(token)))
-    msg = build_invitation(student.email, student.first_names.split(" ")[0], token, election.title, r.number, _aware(r.closes_at), reissue=True)
+    msg = build_invitation(
+        student.email,
+        student.first_names.split(" ")[0],
+        token,
+        election.title,
+        r.number,
+        _aware(r.closes_at),
+        reissue=True,
+        opens_at=_aware(r.opens_at),
+    )
     try:
         ((_, error),) = send_all([msg], pause_seconds=0)
     except Exception:  # serveur d'e-mail injoignable : la réémission reste valable, on la signale
